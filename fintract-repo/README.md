@@ -2,7 +2,7 @@
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/YOURLUCK007/fintract)
 
-FinTract is a full-stack AI personal finance platform with **18 features** built in.  
+FinTract is a full-stack AI personal finance platform with **19 features** built in.  
 One Python server handles everything — API + frontend — zero extra tools needed.
 
 ---
@@ -29,6 +29,7 @@ One Python server handles everything — API + frontend — zero extra tools nee
 | 16 | 👤 Financial Twin — simulate big life decisions |
 | 17 | 🏆 Gamification — badges, points, weekly challenge |
 | 18 | 📄 PDF & Excel report export |
+| 19 | 🧭 Money Coach — personalized next-best actions from your real data |
 
 ---
 
@@ -51,7 +52,7 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-Open **http://localhost:8000** — sign up and explore all 18 features.
+Open **http://localhost:8000** — sign up and explore all 19 features.
 
 ## Project structure
 

@@ -40,6 +40,7 @@
     ["🤖", "Predictive ML models", "Expense, savings, cash-flow, anomaly & suitability models."],
     ["💬", "AI chat assistant", "Ask natural questions and get grounded, numeric answers."],
     ["🎯", "Goal planning", "Completion dates & required monthly contributions per goal."],
+    ["🧭", "Money Coach", "A personalized weekly action plan built from your health score, spending and goals."],
     ["💰", "AI budget generator", "Adaptive 50/30/20 budgets built from your real spending."],
     ["🧮", "Savings & what-if sims", "Model spending cuts, raises, purchases & inflation instantly."],
     ["📊", "Net-worth tracker", "Assets vs liabilities with a 5-year growth projection."],
@@ -169,7 +170,7 @@
   }
 
   /* ---------- nav ---------- */
-  const titles = { overview: "Overview", expenses: "Expenses", forecast: "Savings Forecast", invest: "Investments", budget: "Budget", simulator: "Simulator", networth: "Net Worth", subscriptions: "Subscriptions", goals: "Goals", planner: "Planner", lab: "Portfolio Lab", twin: "Financial Twin", achievements: "Achievements", reports: "Reports", assistant: "AI Assistant" };
+  const titles = { overview: "Overview", coach: "Money Coach", expenses: "Expenses", forecast: "Savings Forecast", invest: "Investments", budget: "Budget", simulator: "Simulator", networth: "Net Worth", subscriptions: "Subscriptions", goals: "Goals", planner: "Planner", lab: "Portfolio Lab", twin: "Financial Twin", achievements: "Achievements", reports: "Reports", assistant: "AI Assistant" };
   let navSetup = false;
   function setupNav() {
     if (navSetup) return; navSetup = true;
@@ -181,6 +182,7 @@
       $("#view-" + v).classList.add("active");
       $("#viewTitle").textContent = titles[v];
       $("#sidebar").classList.remove("open");
+      if (v === "coach") await loadCoach();
       if (v === "forecast") await loadForecast();
       if (v === "invest") await loadInvest();
       if (v === "budget") await loadBudget();
@@ -198,6 +200,65 @@
       const notifs = await API.notifications();
       if (!notifs.length) return toast("🔔 No notifications yet");
       notifs.slice(0, 3).forEach((n, i) => setTimeout(() => toast(`🔔 <strong>${n.title}</strong><br>${n.body}`), i * 500));
+    };
+  }
+
+  /* ===================== MONEY COACH ===================== */
+  async function loadCoach() {
+    const d = await API.coach();
+    $("#coachHeadline").textContent = d.headline;
+    $("#coachSummary").textContent = d.summary;
+    $("#coachScore").textContent = d.score;
+    $("#coachRing").style.setProperty("--score", d.score);
+    $("#coachKpis").innerHTML = [
+      { label: "Focus area", value: d.focus.label, note: `${d.focus.score}/100 today` },
+      { label: "Monthly upside", value: inr(d.monthly_upside), note: "if you follow the plan" },
+      { label: "Emergency target", value: inr(d.emergency.target), note: `${d.emergency.progress_pct}% funded` },
+      { label: "Recommended transfer", value: inr(d.emergency.suggested_monthly_contribution), note: "per month" },
+    ].map((k) => `<div class="kpi"><div class="k-label">${k.label}</div><div class="k-val coach-kpi-val">${k.value}</div><div class="k-delta up">${k.note}</div></div>`).join("");
+
+    const done = JSON.parse(localStorage.getItem("ft-coach-done") || "{}");
+    $("#coachActions").innerHTML = d.actions.map((action, index) => {
+      const isDone = !!done[action.id];
+      return `<button class="coach-action ${isDone ? "is-done" : ""}" data-action-id="${action.id}">
+        <span class="coach-step">${isDone ? "✓" : index + 1}</span>
+        <span class="coach-action-copy"><strong>${action.title}</strong><small>${action.why}</small></span>
+        <span class="coach-impact">${action.label}</span>
+      </button>`;
+    }).join("");
+    $$("#coachActions .coach-action").forEach((button) => {
+      button.onclick = () => {
+        const id = button.dataset.actionId;
+        const next = JSON.parse(localStorage.getItem("ft-coach-done") || "{}");
+        next[id] = !next[id];
+        localStorage.setItem("ft-coach-done", JSON.stringify(next));
+        button.classList.toggle("is-done", !!next[id]);
+        button.querySelector(".coach-step").textContent = next[id] ? "✓" : button.querySelector(".coach-step").textContent;
+        toast(next[id] ? "Action marked complete" : "Action moved back to your plan");
+      };
+    });
+
+    const e = d.emergency;
+    $("#coachEmergency").innerHTML = `<div class="coach-runway">
+      <div class="row"><span>Current cover</span><strong>${inr(e.current)}</strong></div>
+      <div class="coach-progress"><span style="width:${e.progress_pct}%"></span></div>
+      <div class="row muted"><span>${e.progress_pct}% funded</span><span>${inr(Math.max(e.target - e.current, 0))} remaining</span></div>
+      <p class="hint">At ${inr(e.suggested_monthly_contribution)}/month, your safety net becomes a real milestone instead of a vague intention.</p>
+    </div>`;
+    const goalButton = $("#createEmergencyGoal");
+    goalButton.hidden = e.has_goal;
+    goalButton.onclick = async () => {
+      try {
+        await API.addGoal({
+          name: "Emergency Fund",
+          emoji: "🛡️",
+          target_amount: e.target,
+          saved_amount: e.current,
+          monthly_contribution: e.suggested_monthly_contribution,
+        });
+        goalButton.hidden = true;
+        toast("Emergency fund goal created");
+      } catch (err) { toast(`⚠️ ${err.message}`); }
     };
   }
 

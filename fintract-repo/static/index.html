@@ -165,6 +165,7 @@
       </div>
       <nav class="sb-nav">
         <button class="nav-item active" data-view="overview"><span class="ic">📊</span> Overview</button>
+        <button class="nav-item" data-view="coach"><span class="ic">🧭</span> Money Coach <span class="nav-new">NEW</span></button>
         <button class="nav-item" data-view="expenses"><span class="ic">🧾</span> Expenses</button>
         <button class="nav-item" data-view="forecast"><span class="ic">📈</span> Savings Forecast</button>
         <button class="nav-item" data-view="invest"><span class="ic">💼</span> Investments</button>
@@ -238,6 +239,33 @@
         <div class="card">
           <div class="card-head"><h3>Spending heatmap</h3><span class="muted">Intensity by day</span></div>
           <div class="heatmap" id="heatmap"></div>
+        </div>
+      </section>
+
+      <!-- MONEY COACH -->
+      <section class="view" id="view-coach">
+        <div class="coach-hero card">
+          <div>
+            <span class="badge">PERSONALIZED PLAN</span>
+            <h2 id="coachHeadline">Your plan is loading…</h2>
+            <p id="coachSummary" class="muted"></p>
+          </div>
+          <div class="coach-score-wrap">
+            <div class="ring coach-ring" id="coachRing"><span id="coachScore">--</span></div>
+            <span class="muted">health score</span>
+          </div>
+        </div>
+        <div class="kpi-row" id="coachKpis"></div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head"><h3>Your next three moves</h3><span class="muted">grounded in your data</span></div>
+            <div id="coachActions" class="coach-actions"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>Emergency fund runway</h3><span class="muted">six months of cover</span></div>
+            <div id="coachEmergency"></div>
+            <button class="btn btn-primary" id="createEmergencyGoal" hidden>Create this goal</button>
+          </div>
         </div>
       </section>
 

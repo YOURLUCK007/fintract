@@ -13,6 +13,7 @@ from .routers import (
     analytics,
     auth,
     budget,
+    coach,
     chat,
     expenses,
     forecast,
@@ -70,7 +71,7 @@ def health() -> dict:
 
 
 for r in (auth, expenses, analytics, forecast, invest, goals, notifications, chat,
-          budget, subscriptions, networth, simulate, reports, planner, payments, ws):
+          budget, coach, subscriptions, networth, simulate, reports, planner, payments, ws):
     app.include_router(r.router)
 
 # Serve the front-end (single-origin deployment). Mounted last so /api and /ws win.

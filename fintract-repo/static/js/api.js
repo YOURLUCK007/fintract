@@ -88,6 +88,7 @@
 
     // new high-impact features
     budget: () => request("/api/budget"),
+    coach: () => request("/api/coach"),
     subscriptions: () => request("/api/subscriptions"),
     networth: () => request("/api/networth"),
     addAsset: (payload) => request("/api/networth/assets", { method: "POST", body: payload }),
