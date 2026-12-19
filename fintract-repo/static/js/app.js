@@ -13,33 +13,6 @@
     el.textContent = value;
     return el.innerHTML;
   };
-  const applyTheme = (t) => {
-    document.documentElement.setAttribute("data-theme", t);
-    localStorage.setItem("ft-theme", t);
-    const dark = t === "dark";
-    for (const b of [$("#themeToggleLanding"), $("#themeToggleApp")]) {
-      b.innerHTML = glyph(dark ? "sun" : "moon");
-      b.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
-    }
-    document.dispatchEvent(new Event("fintract:theme"));
-    Object.values(charts).filter(Boolean).forEach(chart => {
-      const opts = chart.config.options;
-      for (const axis of Object.values(opts.scales || {})) {
-        if (axis.grid) axis.grid.color = gridColor();
-        if (axis.ticks) axis.ticks.color = tickColor();
-      }
-      if (opts.plugins?.legend?.labels) opts.plugins.legend.labels.color = tickColor();
-      chart.update("none");
-    });
-    if (state.overview) {
-      renderHeatmap(state.overview.heatmap);
-      drawOverviewCharts(state.overview);
-    }
-  };
-  const toggleTheme = () => applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
-  applyTheme(localStorage.getItem("ft-theme") || "light");
-  $("#themeToggleLanding").onclick = toggleTheme;
-  $("#themeToggleApp").onclick = toggleTheme;
   const cssVar = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
   /* ---------- toast ---------- */
@@ -138,7 +111,7 @@
     }
   }
   demoButtons.forEach(button => button.onclick = enterDemo);
-  for (const id of ["enterApp", "enterApp2", "joinTop", "joinBottom"]) {
+  for (const id of ["enterApp", "joinTop", "joinBottom"]) {
     $("#" + id).onclick = () => {
       if (API.isAuthed()) return bootFromToken();
       setAuthMode(id !== "enterApp");
@@ -154,10 +127,10 @@
   function updateLanding() {
     const signedIn = API.isAuthed();
     $("#enterApp").textContent = signedIn ? "Dashboard" : "Log in";
-    $("#watchDemo").hidden = signedIn;
+    $("#enterApp").hidden = signedIn;
     $("#joinTop").hidden = signedIn;
-    $("#enterApp2").innerHTML = (signedIn ? "Open dashboard" : "Get started free") + glyph("arrow-right");
-    $("#joinBottom").innerHTML = $("#enterApp2").innerHTML;
+    $("#watchDemo").innerHTML = (signedIn ? "Open dashboard" : "Explore demo") + glyph("arrow-right");
+    $("#joinBottom").innerHTML = (signedIn ? "Open dashboard" : "Get started free") + glyph("arrow-right");
     window.scrollTo(0, 0);
   }
 
@@ -166,6 +139,7 @@
     updateLanding();
     $("#app").classList.add("hidden");
     $("#landing").classList.remove("hidden");
+    Scenes.show("landing");
     if (state.ws) { state.ws.close(); state.ws = null; }
   };
 
@@ -177,6 +151,7 @@
     hideAuth();
     $("#landing").classList.add("hidden");
     $("#app").classList.remove("hidden");
+    Scenes.show($(".nav-item.active").dataset.view);
     window.scrollTo(0, 0);
 
     $("#today").textContent = new Date().toLocaleDateString("en-IN", { weekday:"long", day:"numeric", month:"long", year:"numeric" });
@@ -187,9 +162,11 @@
     $(".user-chip strong").textContent = user.full_name || user.email.split("@")[0];
     $(".user-chip span").textContent = user.email;
 
+    earned=null;
     setupNav();
+    drawRecent([]);
     connectRealtime();
-    await Promise.all([loadOverview(), loadExpenses(), loadGoals()]);
+    await Promise.all([loadOverview(), loadExpenses(), loadGoals(), syncBadges()]);
     initChat();
   }
 
@@ -207,7 +184,7 @@
   }
 
   /* ---------- nav ---------- */
-  const titles = { overview: "Overview", coach: "Money Coach", expenses: "Expenses", forecast: "Savings Forecast", invest: "Investments", budget: "Budget", simulator: "Simulator", networth: "Net Worth", subscriptions: "Subscriptions", goals: "Goals", planner: "Planner", lab: "Portfolio Lab", twin: "Financial Twin", achievements: "Achievements", reports: "Reports", assistant: "AI Assistant" };
+  const titles = { overview: "Overview", analytics: "Analytics", coach: "Money Coach", expenses: "Expenses", forecast: "Savings Forecast", invest: "Investments", budget: "Budget", simulator: "Simulator", networth: "Net Worth", subscriptions: "Subscriptions", goals: "Goals", planner: "Planner", lab: "Portfolio Lab", twin: "Financial Twin", achievements: "Achievements", reports: "Reports", assistant: "AI Assistant" };
   function toggleDrawer(open) {
     const sidebar = $("#sidebar");
     const restoreFocus = sidebar.classList.contains("open");
@@ -232,6 +209,9 @@
       $$(".view").forEach((s) => s.classList.remove("active"));
       $("#view-" + v).classList.add("active");
       $("#viewTitle").textContent = titles[v];
+      $("#app").classList.toggle("orbit-theme", v === "analytics");
+      Scenes.show(v);
+      if (v === "analytics" && state.overview) drawTrend(state.overview);
       toggleDrawer(false);
       if (v === "coach") await loadCoach();
       if (v === "forecast") await loadForecast();
@@ -252,6 +232,9 @@
       if (e.key === "Escape" && $("#sidebar").classList.contains("open")) toggleDrawer(false);
     });
     matchMedia("(max-width: 960px)").addEventListener("change", () => toggleDrawer(false));
+    $("#allTx").onclick = () => viewActivity();
+    $("#categoryActivity").onclick = () => viewActivity(Scenes.category());
+    $("#openAnalytics").onclick = () => $(".nav-item[data-view=analytics]").click();
     $("#quickAdd").onclick = () => {
       $(".nav-item[data-view=expenses]").click();
       $("#exDesc").focus({ preventScroll: true });
@@ -283,7 +266,7 @@
     $("#coachActions").innerHTML = d.actions.map((action, index) => {
       const isDone = !!done[action.id];
       return `<button class="coach-action ${isDone ? "is-done" : ""}" data-action-id="${action.id}">
-        <span class="coach-step">${isDone ? "✓" : index + 1}</span>
+        <span class="coach-step">${isDone ? "" : index + 1}</span>
         <span class="coach-action-copy"><strong>${action.title}</strong><small>${action.why}</small></span>
         <span class="coach-impact">${action.label}</span>
       </button>`;
@@ -295,7 +278,7 @@
         next[id] = !next[id];
         localStorage.setItem("ft-coach-done", JSON.stringify(next));
         button.classList.toggle("is-done", !!next[id]);
-        button.querySelector(".coach-step").textContent = next[id] ? "✓" : index + 1;
+        button.querySelector(".coach-step").textContent = next[id] ? "" : index + 1;
         toast(next[id] ? "Action marked complete" : "Action moved back to your plan");
       };
     });
@@ -311,13 +294,14 @@
     goalButton.hidden = e.has_goal;
     goalButton.onclick = async () => {
       try {
-        await API.addGoal({
+        const emergency = await API.addGoal({
           name: "Emergency Fund",
           emoji: "🛡️",
           target_amount: e.target,
           saved_amount: e.current,
           monthly_contribution: e.suggested_monthly_contribution,
         });
+        await Promise.all([renderGoals(),syncBadges(funded(emergency)?emergency:null)]);
         goalButton.hidden = true;
         toast("Emergency fund goal created");
       } catch (err) { toast(`${err.message}`); }
@@ -329,22 +313,16 @@
     const d = await API.overview();
     state.overview = d;
 
-    const icons = ["arrow-down-left", "arrow-up-right", "piggy-bank", "percent"];
-    const labels = ["Monthly income", "Spending", "Monthly savings", "Savings rate"];
-    const recent = d.spending.at(-1);
-    const averageOnly = !recent && d.spending.some(n => n > 0);
-    const notes = [
-      "From your profile",
-      averageOnly ? "Monthly average" : "Last 30 days",
-      averageOnly ? "Based on average spend" : "After expenses",
-      "Of monthly income"
-    ];
-    $("#kpiRow").innerHTML = d.kpis.map((k, i) => `
-      <div class="kpi">
-        <div class="k-label">${glyph(icons[i])}${labels[i]}</div>
-        <div class="k-val">${i === 3 ? k.value : inr(Number(k.value.replace(/[^0-9.-]/g, "")))}</div>
-        <div class="k-delta">${notes[i]}</div>
-      </div>`).join("");
+    Scenes.update(d);
+    const income = d.income.at(-1) || 0;
+    const spent = d.spending.at(-1) || 0;
+    const left = income - spent;
+    $("#balanceTitle").textContent = left < 0 ? "Over monthly income" : "Income left";
+    $("#incomeLeft").textContent = inr(Math.abs(left));
+    $("#studioIncome").textContent = inr(income);
+    $("#studioOut").textContent = inr(spent);
+    $("#savedPct").textContent = !income ? "No income set" : Math.round(Math.abs(left / income) * 100) + (left < 0 ? "% above income" : "% of income left");
+    $("#savedPct").classList.toggle("over",left < 0);
 
     // health
     const score = d.health.score;
@@ -385,30 +363,47 @@
     charts.incomeSpend = new Chart($("#chartIncomeSpend"), {
       type: "line",
       data: { labels: d.months, datasets: [
-        { label: "Income", data: d.income, borderColor: cssVar("--accent"), backgroundColor: "rgba(9,130,102,.12)", fill: true, tension: .4, pointRadius: 3 },
-        { label: "Spending", data: d.spending, borderColor: cssVar("--danger"), backgroundColor: "rgba(191,79,89,.12)", fill: true, tension: .4, pointRadius: 3 },
+        { label: "Income", data: d.income, borderColor: cssVar("--accent"), backgroundColor: "rgba(231,194,142,.12)", fill: true, tension: .4, pointRadius: 3 },
+        { label: "Spending", data: d.spending, borderColor: cssVar("--danger"), backgroundColor: "rgba(195,123,87,.12)", fill: true, tension: .4, pointRadius: 3 },
       ] },
       options: { ...baseLineOpts(), maintainAspectRatio: false },
     });
 
-    destroy("category");
-    const empty = !d.categories.some(c => c.value > 0);
-    $("#noSpending").hidden = !empty;
-    $("#chartCategory").hidden = empty;
-    if (!empty) {
-      charts.category = new Chart($("#chartCategory"), {
-        type: "doughnut",
-        data: { labels: d.categories.map((c) => c.name), datasets: [{ data: d.categories.map((c) => c.value), backgroundColor: d.categories.map((_,i) => ["#098266","#629adb","#f6b465","#ae97da","#ed827c","#62c0ad","#527c90","#939a59","#cba59d"][i % 9]), borderWidth: 0 }] },
-        options: { plugins: { legend: { position: "bottom", labels: { color: tickColor(), boxWidth: 10, font: { size: 10 } } } }, cutout: "62%", responsive: true, maintainAspectRatio: true },
-      });
-    }
-
+    if ($("#view-analytics").classList.contains("active")) drawTrend(d);
+  }
+  function drawTrend(d) {
     destroy("trend");
+    const opts = baseLineOpts();
+    opts.maintainAspectRatio = false;
+    opts.plugins.legend.display = false;
+    for (const axis of Object.values(opts.scales)) {
+      axis.ticks.color = tickColor();
+      axis.grid.color = gridColor();
+    }
     charts.trend = new Chart($("#chartTrend"), {
       type: "bar",
-      data: { labels: d.months, datasets: [{ label: "Spend", data: d.trend, backgroundColor: cssVar("--primary"), borderRadius: 6 }] },
-      options: { ...baseLineOpts(), plugins: { legend: { display: false } } },
+      data: {labels:d.months, datasets:[{ label:"Spend", data:d.trend, backgroundColor:cssVar("--primary"), borderRadius:7, maxBarThickness:52 }]},
+      options:opts
     });
+  }
+
+  /* Studio's short activity list always shows the latest entries across categories. */
+  function drawRecent(rows) {
+    const icons = { Food:"coffee", Shopping:"shopping-bag", Travel:"train-front", Bills:"lightbulb", Healthcare:"heart-pulse", Education:"graduation-cap", Entertainment:"gamepad-2", Investments:"banknote" };
+    $("#recentList").innerHTML = rows.slice(0,3).map(t => {
+      const date = new Date(t.spent_on + "T12:00:00").toLocaleDateString("en-IN",{day:"numeric",month:"short"});
+      return `<div class="recent-tx"><span>${glyph(icons[t.category] || "receipt-text")}</span>
+        <b>${escapeHTML(t.description)}</b><span>${escapeHTML(t.category)}</span>
+        <time>${date}</time><strong>−${inr(t.amount)}</strong></div>`;
+    }).join("") || '<p class="empty">Your first expense will appear here.</p>';
+  }
+  async function viewActivity(category = "All") {
+    $("#searchTx").value = "";
+    $(".nav-item[data-view=expenses]").click();
+    const filter = $$("#catFilters .chip").find(btn => btn.dataset.cat === category);
+    if (filter) filter.click();
+    $("#searchTx").scrollIntoView({block:"center",behavior:"instant"});
+    $("#searchTx").focus({preventScroll:true});
   }
 
   /* ===================== EXPENSES ===================== */
@@ -437,6 +432,7 @@
     if (filter !== state.filter) return;
     transactions = data;
     drawTx();
+    drawRecent(filter === "All" ? data : await API.expenses("All"));
   }
   function drawTx() {
     const query = $("#searchTx").value.trim().toLowerCase();
@@ -450,7 +446,7 @@
     }).join("") : `<tr><td colspan="5" class="empty">${query ? "No transactions match your search." : "No transactions in this category."}</td></tr>`;
     $$("#txBody .tx-del").forEach((b) => b.onclick = async () => {
       await API.deleteExpense(+b.dataset.id);
-      await Promise.all([renderTx(), renderAnomalies(), loadOverview()]);
+      await Promise.all([renderTx(), renderAnomalies(), loadOverview(), syncBadges()]);
       toast("Transaction deleted");
     });
   }
@@ -459,7 +455,7 @@
     const { anomalies } = await API.anomalies();
     $("#anomalyList").innerHTML = anomalies.length
       ? anomalies.map((a) => `<li class="${a.type === "dup" ? "dup" : ""}"><span>${glyph(a.type === "dup" ? "copy" : "triangle-alert")}</span><span>${a.text}</span></li>`).join("")
-      : `<li class="empty" style="border:none;background:none">No anomalies detected — your spending looks consistent. ✅</li>`;
+      : `<li class="empty" style="border:none;background:none">No anomalies detected — your spending looks consistent. </li>`;
   }
 
   let expenseFormReady = false;
@@ -477,7 +473,7 @@
         const created = await API.addExpense({ description, amount, category: catSel === "auto" ? null : catSel });
         toast(`Added <strong>${inr(amount)}</strong> → <strong>${created.category}</strong>`);
         e.target.reset(); $("#nlpHint").textContent = "";
-        await Promise.all([renderTx(), renderAnomalies(), loadOverview()]);
+        await Promise.all([renderTx(), renderAnomalies(), loadOverview(), syncBadges()]);
       } catch (err) { toast(`${err.message}`); }
       finally { submit.disabled = false; }
     };
@@ -513,7 +509,7 @@
       try {
         const created = await API.importCsv(file);
         toast(`Imported <strong>${created.length}</strong> transactions`);
-        await Promise.all([renderTx(), renderAnomalies(), loadOverview()]);
+        await Promise.all([renderTx(), renderAnomalies(), loadOverview(), syncBadges()]);
       } catch (err) { toast(`Import failed: ${err.message}`); }
       e.target.value = "";
     };
@@ -530,7 +526,7 @@
     btn.onclick = () => {
       const rec = new SR();
       rec.lang = "en-IN"; rec.interimResults = false;
-      btn.textContent = "🎤 Listening…";
+      btn.textContent = "Listening…";
       $("#smartHint").textContent = 'Say something like "450 rupees swiggy dinner"';
       rec.onresult = (ev) => {
         const text = ev.results[0][0].transcript;
@@ -538,9 +534,9 @@
         if (m) $("#exAmt").value = m[1].replace(/,/g, "");
         const desc = text.replace(/(\d[\d,]*(?:\.\d+)?)/, "").replace(/rupees?|rs\.?|₹/gi, "").trim();
         if (desc) { $("#exDesc").value = desc; $("#exDesc").dispatchEvent(new Event("input")); }
-        $("#smartHint").textContent = `🎤 Heard: “${text}” — review & click Add`;
+        $("#smartHint").textContent = `Heard: “${text}” — review & click Add`;
       };
-      rec.onerror = (e) => { $("#smartHint").textContent = `⚠️ Voice error: ${e.error}`; };
+      rec.onerror = (e) => { $("#smartHint").textContent = `Voice error: ${e.error}`; };
       rec.onend = () => { btn.innerHTML = glyph("mic") + " Voice entry"; };
       rec.start();
     };
@@ -562,7 +558,7 @@
     $("#receiptInput").onchange = async (e) => {
       const file = e.target.files[0]; if (!file) return;
       try {
-        $("#smartHint").textContent = "📷 Reading receipt… (first scan downloads the OCR engine)";
+        $("#smartHint").textContent = "Reading receipt… (first scan downloads the OCR engine)";
         await loadTesseract();
         const { data } = await Tesseract.recognize(file, "eng");
         const text = data.text || "";
@@ -576,9 +572,9 @@
         if (amount) $("#exAmt").value = amount;
         if (firstLine) { $("#exDesc").value = firstLine.slice(0, 60); $("#exDesc").dispatchEvent(new Event("input")); }
         $("#smartHint").textContent = amount
-          ? `📷 Found ${inr(amount)}${firstLine ? ` at “${firstLine.slice(0, 30)}”` : ""} — review & click Add`
-          : "⚠️ Couldn't find an amount on that receipt — enter it manually.";
-      } catch (err) { $("#smartHint").textContent = `⚠️ OCR failed: ${err.message}`; }
+          ? `Found ${inr(amount)}${firstLine ? ` at “${firstLine.slice(0, 30)}”` : ""} — review & click Add`
+          : "Couldn't find an amount on that receipt — enter it manually.";
+      } catch (err) { $("#smartHint").textContent = `OCR failed: ${err.message}`; }
       e.target.value = "";
     };
   }
@@ -613,9 +609,9 @@
     charts.forecast = new Chart($("#chartForecast"), {
       type: "line",
       data: { labels: p.labels, datasets: [
-        { label: "Upper", data: p.upper, borderColor: "transparent", backgroundColor: "rgba(108,140,255,.10)", fill: "+1", pointRadius: 0, tension: .4 },
+        { label: "Upper", data: p.upper, borderColor: "transparent", backgroundColor: "rgba(231,194,142,.10)", fill: "+1", pointRadius: 0, tension: .4 },
         { label: "Projected savings", data: p.projection, borderColor: cssVar("--primary"), fill: false, pointRadius: 2, tension: .4, borderWidth: 3 },
-        { label: "Lower", data: p.lower, borderColor: "transparent", backgroundColor: "rgba(108,140,255,.10)", fill: "-1", pointRadius: 0, tension: .4 },
+        { label: "Lower", data: p.lower, borderColor: "transparent", backgroundColor: "rgba(231,194,142,.10)", fill: "-1", pointRadius: 0, tension: .4 },
       ] },
       options: baseLineOpts(),
     });
@@ -653,11 +649,11 @@
   async function drawInvest() {
     const d = await API.invest(state.risk);
     $("#allocGrid").innerHTML = d.allocation.map((a, i) => {
-      const color = ["#098266", "#629adb", "#62c0ad", "#f6b465", "#ed827c", "#527c90", "#ae97da"][i % 7];
+      const color = Scenes.swatches[i % Scenes.swatches.length];
       return `<div class="alloc-item" style="border-left-color:${color}"><div class="a-name">${escapeHTML(a.name)}</div><div class="a-pct">${a.percent}%</div><div class="a-amt">${inr(a.monthly)}/mo</div></div>`;
     }).join("");
 
-    const colors = d.allocation.map((_, i) => ["#098266", "#629adb", "#62c0ad", "#f6b465", "#ed827c", "#527c90", "#ae97da"][i % 7]);
+    const colors = d.allocation.map((_, i) => Scenes.swatches[i % Scenes.swatches.length]);
     destroy("allocation");
     charts.allocation = new Chart($("#chartAllocation"), {
       type: "polarArea",
@@ -668,12 +664,73 @@
     destroy("growth");
     charts.growth = new Chart($("#chartGrowth"), {
       type: "line",
-      data: { labels: d.growth.labels, datasets: [{ label: `Projected @ ${d.growth.rate}%/yr`, data: d.growth.values, borderColor: cssVar("--primary-2"), backgroundColor: "rgba(138,107,255,.12)", fill: true, tension: .35, pointRadius: 2 }] },
+      data: { labels: d.growth.labels, datasets: [{ label: `Projected @ ${d.growth.rate}%/yr`, data: d.growth.values, borderColor: cssVar("--primary-2"), backgroundColor: "rgba(231,194,142,.12)", fill: true, tension: .35, pointRadius: 2 }] },
       options: { ...baseLineOpts(), scales: { x: { grid: { display: false }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
     });
   }
 
   /* ===================== GOALS ===================== */
+  let earned = null;
+  let rewardQueue = Promise.resolve();
+  function syncBadges(goal = null) {
+    const owner = state.user;
+    rewardQueue = rewardQueue.then(async () => {
+      if(!owner || state.user !== owner) return;
+      let unlocked = [];
+      try {
+        const data = await API.gamification();
+        if(state.user !== owner) return;
+        const badges = data.badges.filter(b=>b.earned);
+        if (earned) unlocked = badges.filter(b=>!earned.has(b.name));
+        earned = new Set(badges.map(b=>b.name));
+        if ($("#view-achievements").classList.contains("active")) await loadAchievements(data);
+      } catch { /* Goal confirmation remains available offline. */ }
+      if(goal || unlocked.length) {
+        document.dispatchEvent(new CustomEvent("fintract:award",{detail:{goal,badges:unlocked}}));
+      }
+    });
+    return rewardQueue;
+  }
+  const funded = g => Math.round(g.saved_amount*100)>=Math.round(g.target_amount*100);
+  const amountText = n => "₹"+Number(n).toLocaleString("en-IN",{maximumFractionDigits:2});
+  const badgeIcons = {"First Steps":"receipt-text","Habit Builder":"chart-column","Goal Setter":"target",
+    "Saver":"piggy-bank","Wealth Tracker":"landmark","Safety Net":"shield-check",
+    "On a Streak":"trending-up","Debt Aware":"wallet","Goal Crusher":"award"};
+
+  let savingGoal;
+  const savingDialog = $("#savingDialog");
+  function openSaving(g) {
+    savingGoal=g;
+    const left=(Math.round(g.target_amount*100)-Math.round(g.saved_amount*100))/100;
+    $("#savingName").textContent=g.name;
+    $("#savingSummary").textContent=amountText(left)+" left to reach "+amountText(g.target_amount)+".";
+    $("#savingError").textContent="";
+    $("#savingAmount").max=left;
+    $("#savingAmount").value=g.monthly_contribution?Math.min(g.monthly_contribution,left):"";
+    $("#remainingBtn").textContent="Use remaining "+amountText(left);
+    $("#remainingBtn").onclick=()=>{ $("#savingAmount").value=left; $("#savingAmount").focus(); };
+    savingDialog.showModal();
+    $("#savingAmount").select();
+  }
+  $("#cancelSaving").onclick=()=>savingDialog.close();
+  $("#savingForm").onsubmit=async e=>{
+    e.preventDefault();
+    const button=$("#confirmSaving");
+    if (button.disabled || !savingGoal) return;
+    button.disabled=true;
+    try {
+      const updated=await API.contributeGoal(savingGoal.id,+$("#savingAmount").value);
+      savingDialog.close();
+      if(!funded(updated))toast("Savings recorded");
+      await Promise.all([renderGoals(),syncBadges(funded(updated)?updated:null)]);
+      const next=$('#goalsGrid .goal[data-id="'+updated.id+'"]');
+      if(next)next.focus({preventScroll:true});
+    } catch (err) {
+      if (savingDialog.open) $("#savingError").textContent=err.message;
+      else toast("Refresh to see your latest balance.");
+    } finally {button.disabled=false;}
+  };
+
   async function loadGoals() {
     await renderGoals();
     if (!$("#goalForm").dataset.ready) {
@@ -681,15 +738,15 @@
       $("#goalForm").onsubmit = async (e) => {
         e.preventDefault();
         try {
-          await API.addGoal({
+          const created = await API.addGoal({
             name: $("#goalName").value.trim(),
             target_amount: +$("#goalTarget").value,
             saved_amount: +$("#goalSaved").value || 0,
             monthly_contribution: +$("#goalMonthly").value,
           });
           e.target.reset();
-          await renderGoals();
-          toast("Goal added — completion date computed");
+          await Promise.all([renderGoals(),syncBadges(funded(created)?created:null)]);
+          if (!funded(created)) toast("Goal added");
         } catch (err) { toast(`${err.message}`); }
       };
     }
@@ -698,21 +755,25 @@
   async function renderGoals() {
     const goals = await API.goals();
     $("#goalsGrid").innerHTML = goals.length ? goals.map(goalCard).join("") : `<div class="empty">No goals yet — add one above.</div>`;
+    $$("#goalsGrid .g-record").forEach(btn=>btn.onclick=()=>openSaving(goals.find(g=>g.id===+btn.dataset.id)));
     $$("#goalsGrid .g-del").forEach((b) => b.onclick = async () => {
       await API.deleteGoal(+b.dataset.id);
-      await renderGoals();
+      await Promise.all([renderGoals(),syncBadges()]);
       toast("Goal removed");
     });
   }
 
   function goalCard(g) {
-    return `<div class="goal">
+    const complete=funded(g);
+    const icon=complete?"circle-check":/emergency/i.test(g.name)?"shield-check":/travel|trip|vacation/i.test(g.name)?"train-front":/laptop|computer/i.test(g.name)?"computer":/home|house/i.test(g.name)?"home":"target";
+    return `<div tabindex="-1" data-id="${g.id}" class="goal ${complete?"complete":""}">
       <button class="g-del" data-id="${g.id}" title="Delete" aria-label="Delete">${glyph("trash-2")}</button>
-      <div class="g-top"><span class="g-emoji">${g.emoji}</span><h4>${escapeHTML(g.name)}</h4></div>
-      <div class="g-meta"><span>${inr(g.saved_amount)} saved</span><span>${inr(g.target_amount)} goal</span></div>
+      <div class="g-top"><span class="g-emoji">${glyph(icon)}</span><h4>${escapeHTML(g.name)}</h4></div>
+      <div class="g-meta"><span>${amountText(g.saved_amount)} saved</span><span>${amountText(g.target_amount)} goal</span></div>
       <div class="g-bar"><span style="width:${g.percent}%"></span></div>
-      <div class="g-meta"><span>${g.percent}% funded</span><span>${inr(g.monthly_contribution)}/mo</span></div>
-      <div class="g-eta">Est. completion: <strong>${g.eta}</strong>${g.months_left ? ` · ${g.months_left} mo` : ""}</div>
+      <div class="g-meta"><span>${complete?"100":Math.min(99.9,g.percent)}% funded</span><span>${complete?"":inr(g.monthly_contribution)+"/mo"}</span></div>
+      <div class="g-eta">${complete?"You reached your target.":"Estimated finish · <strong>"+escapeHTML(g.eta)+"</strong>"}</div>
+      ${complete?`<div class="g-finish">${glyph("award")} Fully funded</div>`:`<button type="button" class="g-record btn" data-id="${g.id}">${glyph("plus")} Record savings</button>`}
     </div>`;
   }
 
@@ -738,7 +799,7 @@
       data: {
         labels: ["Needs", "Wants", "Savings"],
         datasets: [
-          { label: "Target", data: [b.split.needs.target, b.split.wants.target, b.split.savings.target], backgroundColor: cssVar("--accent"), borderRadius: 5 },
+          { label: "Target", data: [b.split.needs.target, b.split.wants.target, b.split.savings.target], backgroundColor: "#85766a", borderRadius: 5 },
           { label: "Current", data: [b.split.needs.current, b.split.wants.current, b.split.savings.projected], backgroundColor: cssVar("--primary"), borderRadius: 5 },
         ],
       },
@@ -802,17 +863,17 @@
     destroy("simProjection");
     charts.simProjection = new Chart($("#chartSimProjection"), {
       type: "line",
-      data: { labels: r.projection_5yr.map((p) => "Yr " + p.year), datasets: [{ label: "Balance @8%", data: r.projection_5yr.map((p) => p.balance), borderColor: cssVar("--primary"), backgroundColor: "rgba(108,140,255,.12)", fill: true, tension: .35, pointRadius: 3 }] },
+      data: { labels: r.projection_5yr.map((p) => "Yr " + p.year), datasets: [{ label: "Balance @8%", data: r.projection_5yr.map((p) => p.balance), borderColor: cssVar("--primary"), backgroundColor: "rgba(231,194,142,.12)", fill: true, tension: .35, pointRadius: 3 }] },
       options: { ...baseLineOpts(), scales: { x: { grid: { display: false }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
     });
   }
 
   const WHATIF = [
-    { scenario: "extra_savings", label: "💸 Save ₹10,000 more/month", params: { amount: 10000 } },
-    { scenario: "purchase", label: "🛒 Can I afford a ₹1,20,000 laptop?", params: { amount: 120000 } },
-    { scenario: "salary_change", label: "📈 Salary increases 20%", params: { percent: 20 } },
-    { scenario: "loan_prepay", label: "🏦 Prepay a ₹3,00,000 loan", params: { balance: 300000, rate: 10, emi: 10000 } },
-    { scenario: "inflation", label: "🔥 Inflation rises to 6%/yr", params: { rate: 6 } },
+    { scenario: "extra_savings", label: "Save ₹10,000 more/month", params: { amount: 10000 } },
+    { scenario: "purchase", label: "Can I afford a ₹1,20,000 laptop?", params: { amount: 120000 } },
+    { scenario: "salary_change", label: "Salary increases 20%", params: { percent: 20 } },
+    { scenario: "loan_prepay", label: "Prepay a ₹3,00,000 loan", params: { balance: 300000, rate: 10, emi: 10000 } },
+    { scenario: "inflation", label: "Inflation rises to 6%/yr", params: { rate: 6 } },
   ];
   function buildWhatIf() {
     $("#whatifButtons").innerHTML = WHATIF.map((w, i) => `<button class="chip whatif-btn" data-i="${i}">${w.label}</button>`).join("");
@@ -826,7 +887,7 @@
       if (r.annual_savings != null) rows.push(["Annual savings", inr(r.annual_savings)]);
       if (r.new_income != null) rows.push(["New income", inr(r.new_income) + "/mo"]);
       if (r.months_to_afford != null) rows.push(["Months to afford", r.months_to_afford]);
-      if (r.affordable != null) rows.push(["Affordable soon", r.affordable ? "Yes ✅" : "Not yet ⚠️"]);
+      if (r.affordable != null) rows.push(["Affordable soon", r.affordable ? "Yes " : "Not yet "]);
       if (r.interest_saved != null) rows.push(["Interest saved", inr(r.interest_saved)]);
       if (r.spend_in_5yr != null) rows.push(["Spend in 5 yrs", inr(r.spend_in_5yr) + "/mo"]);
       $("#whatifResult").innerHTML = rows.map(([k, v]) => `<div class="sim-stat"><span>${k}</span><strong>${v}</strong></div>`).join("") + `<p class="muted" style="margin-top:8px">${r.summary || ""}</p>`;
@@ -834,7 +895,7 @@
       if (r.projection_5yr) {
         charts.whatif = new Chart($("#chartWhatIf"), {
           type: "line",
-          data: { labels: r.projection_5yr.map((p) => "Yr " + p.year), datasets: [{ label: "Balance @8%", data: r.projection_5yr.map((p) => p.balance), borderColor: cssVar("--primary-2"), backgroundColor: "rgba(138,107,255,.12)", fill: true, tension: .35, pointRadius: 3 }] },
+          data: { labels: r.projection_5yr.map((p) => "Yr " + p.year), datasets: [{ label: "Balance @8%", data: r.projection_5yr.map((p) => p.balance), borderColor: cssVar("--primary-2"), backgroundColor: "rgba(231,194,142,.12)", fill: true, tension: .35, pointRadius: 3 }] },
           options: { ...baseLineOpts(), scales: { x: { grid: { display: false }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
         });
       }
@@ -850,14 +911,14 @@
         e.preventDefault();
         try {
           await API.addAsset({ name: $("#assetName").value.trim(), kind: $("#assetKind").value, value: +$("#assetValue").value });
-          e.target.reset(); await loadNetworth(); toast("Asset added");
+          e.target.reset(); await Promise.all([loadNetworth(),syncBadges()]); toast("Asset added");
         } catch (err) { toast(`${err.message}`); }
       };
       $("#liabForm").onsubmit = async (e) => {
         e.preventDefault();
         try {
           await API.addLiability({ name: $("#liabName").value.trim(), balance: +$("#liabBalance").value, monthly_payment: +$("#liabPay").value || 0 });
-          e.target.reset(); await loadNetworth(); toast("Liability added");
+          e.target.reset(); await Promise.all([loadNetworth(),syncBadges()]); toast("Liability added");
         } catch (err) { toast(`${err.message}`); }
       };
     }
@@ -870,10 +931,10 @@
     ].map((k) => `<div class="kpi"><div class="k-label">${k.label}</div><div class="k-val">${k.value}</div><div class="k-delta ${k.dir}">${k.note}</div></div>`).join("");
 
     $("#assetList").innerHTML = d.assets.map((a) => `<li><span>${escapeHTML(a.name)} <em class="muted">(${a.kind})</em></span><span>${inr(a.value)} <button class="tx-del" data-t="a" data-id="${a.id}" aria-label="Delete">${glyph("trash-2")}</button></span></li>`).join("") || `<li class="empty">No assets yet.</li>`;
-    $("#liabList").innerHTML = d.liabilities.map((l) => `<li><span>${escapeHTML(l.name)} <em class="muted">(${l.kind})</em></span><span>${inr(l.balance)} <button class="tx-del" data-t="l" data-id="${l.id}" aria-label="Delete">${glyph("trash-2")}</button></span></li>`).join("") || `<li class="empty">No liabilities — debt free! 🎉</li>`;
+    $("#liabList").innerHTML = d.liabilities.map((l) => `<li><span>${escapeHTML(l.name)} <em class="muted">(${l.kind})</em></span><span>${inr(l.balance)} <button class="tx-del" data-t="l" data-id="${l.id}" aria-label="Delete">${glyph("trash-2")}</button></span></li>`).join("") || `<li class="empty">No liabilities — debt free! </li>`;
     $$("#assetList .tx-del, #liabList .tx-del").forEach((b) => b.onclick = async () => {
       if (b.dataset.t === "a") await API.deleteAsset(+b.dataset.id); else await API.deleteLiability(+b.dataset.id);
-      await loadNetworth();
+      await Promise.all([loadNetworth(),syncBadges()]);
     });
 
     destroy("networth");
@@ -885,7 +946,7 @@
     destroy("networthProj");
     charts.networthProj = new Chart($("#chartNetworthProj"), {
       type: "line",
-      data: { labels: d.projection.map((p) => "Yr " + p.year), datasets: [{ label: "Net worth", data: d.projection.map((p) => p.net_worth), borderColor: cssVar("--primary"), backgroundColor: "rgba(108,140,255,.12)", fill: true, tension: .35, pointRadius: 3 }] },
+      data: { labels: d.projection.map((p) => "Yr " + p.year), datasets: [{ label: "Net worth", data: d.projection.map((p) => p.net_worth), borderColor: cssVar("--primary"), backgroundColor: "rgba(231,194,142,.12)", fill: true, tension: .35, pointRadius: 3 }] },
       options: { ...baseLineOpts(), scales: { x: { grid: { display: false }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
     });
   }
@@ -961,21 +1022,21 @@
     if (dv.allocation.length) {
       charts.diversify = new Chart($("#chartDiversify"), {
         type: "doughnut",
-        data: { labels: dv.allocation.map((a) => a.kind), datasets: [{ data: dv.allocation.map((a) => a.value), backgroundColor: ["#098266", "#62c0ad", "#f6b465", "#ed827c", "#629adb"], borderWidth: 0 }] },
+        data: { labels: dv.allocation.map((a) => a.kind), datasets: [{ data: dv.allocation.map((a) => a.value), backgroundColor: Scenes.swatches, borderWidth: 0 }] },
         options: { plugins: { legend: { position: "bottom", labels: { color: tickColor(), boxWidth: 10, font: { size: 10 } } } }, cutout: "60%", responsive: true, maintainAspectRatio: true },
       });
     }
     const dvItems = [
-      ...(dv.score != null ? [`📊 Diversification score: <strong>${dv.score}/100</strong>`] : []),
-      ...dv.warnings.map((w) => `⚠️ ${w}`),
-      ...dv.suggestions.map((s) => `💡 ${s}`),
+      ...(dv.score != null ? [`Diversification score: <strong>${dv.score}/100</strong>`] : []),
+      ...dv.warnings.map((w) => `${w}`),
+      ...dv.suggestions.map((s) => `${s}`),
     ];
     $("#diversifyList").innerHTML = dvItems.map((t) => `<li><span>${t}</span></li>`).join("");
 
     $("#carbonKpis").innerHTML = `
       <div class="sim-stat"><span>Monthly footprint</span><strong>${su.monthly_kg_co2} kg CO₂e</strong></div>
       <div class="sim-stat"><span>Yearly footprint</span><strong>${su.yearly_kg_co2} kg CO₂e</strong></div>
-      <div class="sim-stat hi"><span>Trees to offset/yr</span><strong>🌳 ${su.trees_equivalent_per_year}</strong></div>`;
+      <div class="sim-stat hi"><span>Trees to offset/yr</span><strong>${su.trees_equivalent_per_year}</strong></div>`;
     $("#carbonList").innerHTML = su.by_category.length
       ? su.by_category.slice(0, 5).map((r) => `<li><span>${r.category}: <strong>${r.monthly_kg_co2} kg/mo</strong>${r.tip ? ` — ${r.tip}` : ""}</span></li>`).join("")
       : `<li><span>${su.summary}</span></li>`;
@@ -1007,7 +1068,7 @@
         const r = await API.riskQuiz(answers);
         state.risk = r.risk_tolerance;
         $("#mcRisk").value = r.risk_tolerance;
-        $("#quizResult").innerHTML = `✅ ${r.summary}`;
+        $("#quizResult").innerHTML = `${r.summary}`;
         toast(`Risk profile set: <strong>${r.profile}</strong>`);
         await runMonteCarlo();
       };
@@ -1027,10 +1088,10 @@
     charts.montecarlo = new Chart($("#chartMonteCarlo"), {
       type: "line",
       data: { labels: r.yearly.map((y) => "Yr " + y.year), datasets: [
-        { label: "Optimistic (90th pct)", data: r.yearly.map((y) => y.optimistic), borderColor: "transparent", backgroundColor: "rgba(9,130,102,.10)", fill: "+1", pointRadius: 0, tension: .35 },
+        { label: "Optimistic (90th pct)", data: r.yearly.map((y) => y.optimistic), borderColor: "transparent", backgroundColor: "rgba(231,194,142,.10)", fill: "+1", pointRadius: 0, tension: .35 },
         { label: "Median", data: r.yearly.map((y) => y.median), borderColor: cssVar("--primary"), borderWidth: 3, fill: false, pointRadius: 2, tension: .35 },
-        { label: "Pessimistic (10th pct)", data: r.yearly.map((y) => y.pessimistic), borderColor: "transparent", backgroundColor: "rgba(9,130,102,.10)", fill: "-1", pointRadius: 0, tension: .35 },
-        { label: "Median (inflation-adj.)", data: r.yearly.map((y) => y.median_inflation_adjusted), borderColor: cssVar("--warning") || "#f6b465", borderDash: [6, 4], fill: false, pointRadius: 0, tension: .35 },
+        { label: "Pessimistic (10th pct)", data: r.yearly.map((y) => y.pessimistic), borderColor: "transparent", backgroundColor: "rgba(231,194,142,.10)", fill: "-1", pointRadius: 0, tension: .35 },
+        { label: "Median (inflation-adj.)", data: r.yearly.map((y) => y.median_inflation_adjusted), borderColor: cssVar("--warning") || "#d1ad77", borderDash: [6, 4], fill: false, pointRadius: 0, tension: .35 },
       ] },
       options: { ...baseLineOpts(), scales: { x: { grid: { display: false }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
     });
@@ -1038,13 +1099,13 @@
 
   /* ===================== FINANCIAL TWIN ===================== */
   const TWIN = [
-    { scenario: "buy_car", label: "🚗 Buy a ₹8,00,000 car", params: { price: 800000 } },
-    { scenario: "home_loan", label: "🏠 ₹50L home on a 20-yr loan", params: { price: 5000000, years: 20 } },
-    { scenario: "rent_vs_buy", label: "🔑 Rent ₹20,000/mo vs buy ₹50L", params: { price: 5000000, rent: 20000 } },
-    { scenario: "job_loss", label: "💼 What if I lose my job?", params: {} },
-    { scenario: "salary_change", label: "📈 Salary increases 20%", params: { percent: 20 } },
-    { scenario: "marriage", label: "💍 Getting married", params: { spend_increase_pct: 40 } },
-    { scenario: "start_business", label: "🚀 Start a ₹5L business", params: { capital: 500000 } },
+    { scenario: "buy_car", label: "Buy a ₹8,00,000 car", params: { price: 800000 } },
+    { scenario: "home_loan", label: "₹50L home on a 20-yr loan", params: { price: 5000000, years: 20 } },
+    { scenario: "rent_vs_buy", label: "Rent ₹20,000/mo vs buy ₹50L", params: { price: 5000000, rent: 20000 } },
+    { scenario: "job_loss", label: "What if I lose my job?", params: {} },
+    { scenario: "salary_change", label: "Salary increases 20%", params: { percent: 20 } },
+    { scenario: "marriage", label: "Getting married", params: { spend_increase_pct: 40 } },
+    { scenario: "start_business", label: "Start a ₹5L business", params: { capital: 500000 } },
   ];
   let twinReady = false;
   function loadTwin() {
@@ -1058,7 +1119,7 @@
       const skip = new Set(["headline", "summary", "verdict"]);
       const label = (k) => k.replace(/_/g, " ").replace(/\bpct\b/i, "%").replace(/^./, (c) => c.toUpperCase());
       const rows = Object.entries(r).filter(([k, v]) => !skip.has(k) && v !== null && typeof v !== "object")
-        .map(([k, v]) => [label(k), typeof v === "number" && !/pct|months|runway/i.test(k) ? inr(v) : (typeof v === "boolean" ? (v ? "Yes ✅" : "No ⚠️") : v)]);
+        .map(([k, v]) => [label(k), typeof v === "number" && !/pct|months|runway/i.test(k) ? inr(v) : (typeof v === "boolean" ? (v ? "Yes " : "No ") : v)]);
       $("#twinResult").innerHTML =
         rows.map(([k, v]) => `<div class="sim-stat"><span>${k}</span><strong>${v}</strong></div>`).join("") +
         (r.verdict ? `<div class="sim-stat hi"><span>Verdict</span><strong>${r.verdict}</strong></div>` : "") +
@@ -1067,10 +1128,10 @@
   }
 
   /* ===================== ACHIEVEMENTS ===================== */
-  async function loadAchievements() {
-    const g = await API.gamification();
+  async function loadAchievements(snapshot) {
+    const g = snapshot || await API.gamification();
     $("#gameKpis").innerHTML = [
-      { label: "Level", value: `${g.level} · ${g.level_name}`, note: "keep going!", dir: "up" },
+      { label: "Level", value: `${g.level} · ${g.level_name}`, note: "current level", dir: "up" },
       { label: "Points", value: g.points, note: "earned", dir: "up" },
       { label: "Saving streak", value: `${g.saving_streak_months} mo`, note: "spending under income", dir: "up" },
       { label: "Badges", value: `${g.badges_earned}/${g.badges.length}`, note: "unlocked", dir: "up" },
@@ -1078,12 +1139,12 @@
     $("#badgeCount").textContent = `${g.badges_earned} of ${g.badges.length} earned`;
     $("#badgeGrid").innerHTML = g.badges.map((b) => `
       <div class="badge-card ${b.earned ? "earned" : "locked"}">
-        <span class="badge-icon">${b.earned ? b.icon : "🔒"}</span>
-        <strong>${b.name}</strong><span class="muted">${b.desc}</span>
+        <span class="badge-icon">${glyph(b.earned?(badgeIcons[b.name] || "award"):"lock")}</span>
+        <strong>${escapeHTML(b.name)}</strong><span class="muted">${escapeHTML(b.desc)}</span>
       </div>`).join("");
     const ch = g.weekly_challenge;
     $("#challengeBody").innerHTML = `
-      <div class="sim-stat"><span>${ch.name}</span><strong>${ch.on_track ? "On track ✅" : "Over budget ⚠️"}</strong></div>
+      <div class="sim-stat"><span>${ch.name}</span><strong>${ch.on_track ? "On track " : "Over budget "}</strong></div>
       <div class="sim-stat"><span>This week</span><strong>${inr(ch.this_week)}</strong></div>
       <div class="sim-stat"><span>Last week</span><strong>${inr(ch.last_week)}</strong></div>`;
   }
@@ -1096,7 +1157,7 @@
     $("#chatSuggestions").innerHTML = suggestions.map((s) => `<button class="chip" type="button">${s}</button>`).join("");
     $$("#chatSuggestions .chip").forEach((b) => b.onclick = () => { $("#chatText").value = b.textContent; sendChat(); });
     if (!$("#chatLog").childElementCount)
-      pushMsg("bot", "👋 Hi! I'm your FinTract assistant, connected to your real data. Ask me anything or tap a suggestion.");
+      pushMsg("bot", "Hi! I'm your FinTract assistant, ready to answer questions about your spending. Ask me anything or tap a suggestion.");
     $("#chatForm").onsubmit = (e) => { e.preventDefault(); sendChat(); };
   }
   function pushMsg(who, html) {
@@ -1108,7 +1169,7 @@
     pushMsg("user", t.replace(/</g, "&lt;")); $("#chatText").value = "";
     const typing = pushMsg("bot", `<span class="typing"><span></span><span></span><span></span></span>`);
     try { const r = await API.chat(t); typing.innerHTML = r.reply; }
-    catch (err) { typing.innerHTML = `⚠️ ${err.message}`; }
+    catch (err) { typing.innerHTML = `${err.message}`; }
     $("#chatLog").scrollTop = $("#chatLog").scrollHeight;
   }
     const performLogout = () => {
@@ -1121,13 +1182,17 @@
       chatReady = false;
       transactions = [];
       drawTx();
+      Scenes.reset();
       $(".nav-item[data-view=overview]").click();
       updateLanding();
       $("#app").classList.add("hidden");
       $("#landing").classList.remove("hidden");
+    Scenes.show("landing");
       toggleDrawer(false);
       if (state.ws) { state.ws.close(); state.ws = null; }
       state.user = null;
+      earned=null;
+      document.dispatchEvent(new Event("fintract:reset"));
       setAuthMode(false);
       showAuth();
       toast("Logged out successfully");

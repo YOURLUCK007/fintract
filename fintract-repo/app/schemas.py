@@ -72,6 +72,10 @@ class CategorizeResponse(BaseModel):
 
 
 # ---------- goals ----------
+class GoalContribution(BaseModel):
+    amount: float = Field(gt=0, le=1_000_000_000_000, multiple_of=0.01, allow_inf_nan=False)
+
+
 class GoalCreate(BaseModel):
     name: str
     emoji: str = "🎯"

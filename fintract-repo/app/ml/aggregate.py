@@ -33,7 +33,7 @@ def rolling_windows(expenses: list[Expense], months: int = 6) -> list[tuple[str,
 
 def last_30_days(expenses: list[Expense]) -> list[Expense]:
     cutoff = date.today() - timedelta(days=WINDOW_DAYS)
-    return [e for e in expenses if e.spent_on >= cutoff]
+    return [e for e in expenses if e.spent_on > cutoff]
 
 
 def category_totals(expenses: list[Expense]) -> dict[str, float]:

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from ..auth import get_current_user
 from ..database import get_db
 from ..models import Goal, User
-from ..schemas import GoalCreate, GoalOut
+from ..schemas import GoalContribution, GoalCreate, GoalOut
 
 router = APIRouter(prefix="/api/goals", tags=["goals"])
 
@@ -46,6 +46,28 @@ def create_goal(payload: GoalCreate, db: Session = Depends(get_db), current: Use
     db.commit()
     db.refresh(g)
     return _to_out(g)
+
+
+@router.post("/{goal_id}/contributions", response_model=GoalOut)
+def record_savings(goal_id: int, payload: GoalContribution, db: Session = Depends(get_db),
+                   current: User = Depends(get_current_user)):
+    """Record savings already set aside. No payment or transfer takes place."""
+    q = db.query(Goal).filter(Goal.id == goal_id, Goal.user_id == current.id)
+    goal = q.first()
+    if goal is None:
+        raise HTTPException(status_code=404, detail="Goal not found")
+    saved = round(goal.saved_amount * 100) + round(payload.amount * 100)
+    if saved > round(goal.target_amount * 100):
+        raise HTTPException(status_code=422, detail="Enter an amount within the remaining target.")
+    # Reject stale updates if a second tab has already recorded a contribution.
+    updated = q.filter(Goal.saved_amount == goal.saved_amount).update(
+        {Goal.saved_amount: saved / 100}, synchronize_session=False)
+    if not updated:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="The balance changed. Reopen the goal to try again.")
+    db.commit()
+    db.refresh(goal)
+    return _to_out(goal)
 
 
 @router.delete("/{goal_id}", status_code=204)

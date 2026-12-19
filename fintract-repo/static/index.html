@@ -1,10 +1,11 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="FinTract — AI-powered personal finance platform. Track expenses, forecast savings, get investment advice." />
   <title>FinTract — Personal finance dashboard</title>
+  <link rel="preload" href="fonts/instrument-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/dm-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/instrument-serif-latin-400-italic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="css/styles.css" />
@@ -13,62 +14,38 @@
 <body>
   <!-- Public home -->
   <div class="landing" id="landing">
-    <div class="scenic">
-      <canvas id="landscape" aria-hidden="true"></canvas>
+    <div class="onyx">
       <nav class="lp-nav" aria-label="Main">
-        <a class="brand" href="#landing" aria-label="FinTract home"><span class="brand-mark"></span>FinTract</a>
+        <a class="brand" href="#landing"><span class="brand-mark"></span>FinTract</a>
         <div class="lp-links" id="publicLinks">
-          <a href="#features">Features</a>
-          <a href="#how">How it works</a>
-          <a href="#security">Security</a>
+          <a href="#features">Features</a><a href="#how">How it works</a><a href="#security">Security</a>
         </div>
         <div class="lp-actions">
-          <button class="icon-btn" id="themeToggleLanding" aria-label="Toggle theme"></button>
+          <button class="icon-btn sound-control" type="button" aria-label="Sound effects" aria-pressed="true"></button>
           <button class="btn btn-ghost" id="enterApp">Log in</button>
-          <button class="btn btn-primary" id="joinTop">Get started <svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-up-right"></use></svg></button>
+          <button class="btn btn-outline" id="joinTop">Get started <svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-up-right"></use></svg></button>
           <button class="icon-btn" id="publicMenu" aria-controls="publicLinks" aria-expanded="false" aria-label="Toggle navigation"><svg class="glyph" aria-hidden="true"><use href="icons.svg#menu"></use></svg></button>
         </div>
       </nav>
-      <section class="hero" aria-labelledby="headline">
-        <div class="eyebrow"><svg class="glyph" aria-hidden="true"><use href="icons.svg#sparkles"></use></svg> AI-powered personal finance</div>
-        <h1 id="headline">Your money, <em>in focus.</em></h1>
-        <p class="lead">Track spending, forecast savings, and plan your next move with a personal finance dashboard built around you.</p>
-        <div class="hero-cta">
-          <button class="btn btn-primary btn-lg" id="enterApp2">Get started free <svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-right"></use></svg></button>
-          <button class="btn btn-outline btn-lg" id="watchDemo"><svg class="glyph" aria-hidden="true"><use href="icons.svg#circle-play"></use></svg> Explore demo</button>
-        </div>
-      </section>
-      <section class="preview" aria-label="Interactive dashboard preview with example figures">
-        <div class="savings">
-          <div class="preview-head">
-            <h2><svg class="glyph" aria-hidden="true"><use href="icons.svg#wallet"></use></svg> Total savings</h2>
-            <div class="periods" role="group" aria-label="Savings preview period">
-              <button aria-pressed="false" data-months="1">1M</button>
-              <button aria-pressed="false" data-months="3">3M</button>
-              <button aria-pressed="true" data-months="6">6M</button>
-              <button aria-pressed="false" data-months="12">1Y</button>
-            </div>
+      <div class="wrap onyx-main">
+        <section class="hero-copy" aria-labelledby="headline">
+          <div class="fineprint">Personal finance</div>
+          <h1 id="headline">Know where<br><em>you stand.</em></h1>
+          <p>See what’s left after bills, how much you’ve saved, and what you can spend today.</p>
+          <div class="hero-actions">
+            <button class="btn btn-primary" id="watchDemo">Explore demo <svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-right"></use></svg></button>
+            <button class="btn btn-outline" id="switchCard"><svg class="glyph" aria-hidden="true"><use href="icons.svg#layers"></use></svg> Switch cards</button>
           </div>
-          <div class="preview-value" aria-live="polite"><strong>₹2,48,650</strong><span><svg class="glyph" aria-hidden="true"><use href="icons.svg#trending-up"></use></svg> <b id="change">+14.3%</b></span></div>
-          <div class="sample-chart"><canvas id="sampleCurve" role="img" aria-label="Example savings history"></canvas></div>
+        </section>
+        <div class="stage-wrap">
+          <div class="art" id="cardStage" aria-hidden="true"></div>
         </div>
-        <div class="spending">
-          <h2><svg class="glyph" aria-hidden="true"><use href="icons.svg#chart-pie"></use></svg> Monthly spending</h2>
-          <div class="spending-data">
-            <div class="donut" aria-label="Total monthly spending ₹42,500">
-              <span>Total</span>
-              <strong>₹42,500</strong>
-            </div>
-            <ul>
-              <li><i></i>Housing <b>40%</b></li>
-              <li><i></i>Food <b>25%</b></li>
-              <li><i></i>Travel <b>20%</b></li>
-              <li><i></i>Other <b>15%</b></li>
-            </ul>
-          </div>
-        </div>
-      </section>
-      <p class="caption">Dashboard preview · Sample data</p>
+      </div>
+      <div class="wrap onyx-foot">
+        <span><svg class="glyph" aria-hidden="true"><use href="icons.svg#shield-check"></use></svg> Private by design</span>
+        <span class="fineprint">Sample balances</span>
+        <button id="nextCard"><span class="ticks"><i></i><i></i><i></i></span><span aria-live="polite" id="cardName">01 / Available</span> <svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-right"></use></svg></button>
+      </div>
     </div>
     <section class="features wrap" id="features">
       <div class="kicker">Features</div>
@@ -173,6 +150,7 @@
       <nav class="sb-nav" aria-label="Dashboard">
         <div class="nav-group">Workspace</div>
         <button class="nav-item active" data-view="overview" aria-current="page"><svg class="glyph" aria-hidden="true"><use href="icons.svg#layout-dashboard"></use></svg> Overview</button>
+        <button class="nav-item" data-view="analytics"><svg class="glyph" aria-hidden="true"><use href="icons.svg#chart-pie"></use></svg> Analytics</button>
         <button class="nav-item" data-view="expenses"><svg class="glyph" aria-hidden="true"><use href="icons.svg#receipt-text"></use></svg> Expenses</button>
         <button class="nav-item" data-view="budget"><svg class="glyph" aria-hidden="true"><use href="icons.svg#wallet"></use></svg> Budget</button>
         <button class="nav-item" data-view="goals"><svg class="glyph" aria-hidden="true"><use href="icons.svg#target"></use></svg> Goals</button>
@@ -205,7 +183,7 @@
         <button class="icon-btn" id="menuToggle" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false"><svg class="glyph" aria-hidden="true"><use href="icons.svg#menu"></use></svg></button>
         <h1 class="topbar-title" id="viewTitle">Overview</h1>
         <div class="topbar-actions">
-          <button class="icon-btn" id="themeToggleApp" aria-label="Toggle theme"></button>
+          <button class="icon-btn sound-control" type="button" aria-label="Sound effects" aria-pressed="true"></button>
           <button class="icon-btn notif" id="notifBtn" aria-label="Notifications"><svg class="glyph" aria-hidden="true"><use href="icons.svg#bell"></use></svg><span class="dot"></span></button>
           <button class="btn btn-primary" id="quickAdd" aria-label="Add expense"><svg class="glyph" aria-hidden="true"><use href="icons.svg#plus"></use></svg><span>Add expense</span></button>
         </div>
@@ -214,10 +192,37 @@
       <!-- OVERVIEW -->
       <section class="view active" id="view-overview">
         <div class="overview-head">
-          <div><div class="kicker" id="today"></div><h2>Welcome back, <span id="greeting"></span></h2></div>
+          <div><h2>Hi, <span id="greeting"></span></h2><div id="today"></div></div>
           <button class="btn btn-outline" id="openCoach"><svg class="glyph" aria-hidden="true"><use href="icons.svg#sparkles"></use></svg> Money Coach <svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-up-right"></use></svg></button>
         </div>
-        <div class="kpi-row" id="kpiRow"></div>
+        <div class="summary-grid" id="kpiRow">
+          <section class="studio-balance">
+            <div>
+              <h3 id="balanceTitle">Income left</h3>
+              <div id="incomeLeft" class="big-number" aria-live="polite">–</div>
+              <span class="savings-pill" id="savedPct"></span>
+            </div>
+            <div class="balance-pairs">
+              <div><span><svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-down-left"></use></svg> Monthly income</span><strong id="studioIncome">–</strong></div>
+              <div><span><svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-up-right"></use></svg> Last 30 days</span><strong id="studioOut">–</strong></div>
+            </div>
+          </section>
+          <section class="studio-chart">
+            <div class="studio-top">
+              <div><h3 id="chartTitle">Monthly savings</h3><div id="peak" aria-live="polite"></div></div>
+              <div class="period" aria-label="Chart metric" role="group">
+                <button data-metric="savings" aria-pressed="true">Savings</button>
+                <button data-metric="spend" aria-pressed="false">Spending</button>
+              </div>
+            </div>
+            <div class="art" id="barsStage" aria-hidden="true"></div>
+            <div class="months" aria-label="Monthly amounts"></div>
+          </section>
+        </div>
+        <section class="studio-recent">
+          <div class="studio-top"><h3>Recent activity</h3><button id="allTx">See all <svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-right"></use></svg></button></div>
+          <div id="recentList"></div>
+        </section>
         <div class="grid-2">
           <div class="card">
             <div class="card-head"><h3>Income and spending</h3><span class="muted">Last 6 months</span></div>
@@ -231,20 +236,16 @@
             </div>
           </div>
         </div>
-        <div class="grid-3">
-          <div class="card">
-            <div class="card-head"><h3>Spending by category</h3></div>
-            <p class="empty" id="noSpending" hidden>Record an expense to see your spending by category.</p>
-            <canvas id="chartCategory" height="200"></canvas>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Monthly trend</h3></div>
-            <canvas id="chartTrend" height="200"></canvas>
-          </div>
+        <div class="overview-closing">
           <div class="card insights-card">
-            <div class="card-head"><h3>AI insights</h3><svg class="glyph" aria-hidden="true"><use href="icons.svg#sparkles"></use></svg></div>
+            <div class="card-head"><h3>Spending insights</h3><svg class="glyph" aria-hidden="true"><use href="icons.svg#sparkles"></use></svg></div>
             <ul class="insights" id="insightsList"></ul>
           </div>
+          <button class="orbit-link" id="openAnalytics">
+            <span class="fineprint">Analytics</span>
+            <strong>Where did it go?</strong>
+            <span>Explore spending <svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-up-right"></use></svg></span>
+          </button>
         </div>
         <div class="card">
           <div class="card-head"><h3>Spending heatmap</h3><span class="muted">Intensity by day</span></div>
@@ -252,11 +253,36 @@
         </div>
       </section>
 
+      <section class="view" id="view-analytics">
+        <div class="orbit-main">
+          <div class="orbits">
+            <span class="star" aria-hidden="true">✦</span><span class="star" aria-hidden="true">✦</span>
+            <div class="art" id="pieStage" aria-label="Spending by category"></div>
+          </div>
+          <div class="readout">
+            <div class="fineprint" id="orbitPeriod">Last 30 days</div>
+            <h2>Spending <em>breakdown</em></h2>
+            <div class="total-label" id="totalLabel">All categories</div>
+            <div class="orbit-total" id="total" aria-live="polite">–</div>
+            <div class="cats" id="cats"></div>
+            <button id="categoryActivity">View activity <svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-up-right"></use></svg></button>
+          </div>
+        </div>
+        <div class="orbit-foot">
+          <span><svg class="glyph" aria-hidden="true"><use href="icons.svg#mouse-pointer-2"></use></svg> Select a category to explore</span>
+          <button id="clearSlice"><svg class="glyph" aria-hidden="true"><use href="icons.svg#rotate-ccw"></use></svg> Reset view</button>
+        </div>
+        <section class="orbit-history">
+          <h3>Spending trend</h3>
+          <div class="trend-frame"><canvas id="chartTrend" aria-label="Six months of spending"></canvas></div>
+        </section>
+      </section>
+
       <!-- MONEY COACH -->
       <section class="view" id="view-coach">
         <div class="coach-hero card">
           <div>
-            <span class="badge">PERSONALIZED PLAN</span>
+            <span class="badge">YOUR PLAN</span>
             <h2 id="coachHeadline">Your plan is loading…</h2>
             <p id="coachSummary" class="muted"></p>
           </div>
@@ -268,7 +294,7 @@
         <div class="kpi-row" id="coachKpis"></div>
         <div class="grid-2">
           <div class="card">
-            <div class="card-head"><h3>Your next three moves</h3><span class="muted">grounded in your data</span></div>
+            <div class="card-head"><h3>Your next three moves</h3><span class="muted">Based on recent spending</span></div>
             <div id="coachActions" class="coach-actions"></div>
           </div>
           <div class="card">
@@ -281,6 +307,7 @@
 
       <!-- EXPENSES -->
       <section class="view" id="view-expenses">
+        <header class="chapter"><h2>Your <em>expenses</em></h2><p>Record a purchase or find a past transaction.</p></header>
         <div class="grid-2">
           <div class="card">
             <div class="card-head"><h3>Add expense</h3><span class="muted">Automatic categorization</span></div>
@@ -306,7 +333,7 @@
             <p class="hint" id="smartHint"></p>
           </div>
           <div class="card">
-            <div class="card-head"><h3>Anomaly &amp; duplicate radar</h3></div>
+            <div class="card-head"><h3>Unusual or repeated expenses</h3></div>
             <ul class="anomaly-list" id="anomalyList"></ul>
           </div>
         </div>
@@ -328,6 +355,7 @@
 
       <!-- FORECAST -->
       <section class="view" id="view-forecast">
+        <header class="chapter"><h2>Savings <em>outlook</em></h2><p>See how your balance could change over the next year.</p></header>
         <div class="scenario-tabs" id="scenarioTabs">
           <button class="chip" data-plan="conservative">Conservative</button>
           <button class="chip active" data-plan="balanced">Balanced</button>
@@ -352,6 +380,7 @@
 
       <!-- INVEST -->
       <section class="view" id="view-invest">
+        <header class="chapter"><h2>Investment <em>mix</em></h2><p>Adjust your risk level to compare allocations.</p></header>
         <div class="card risk-card">
           <div class="card-head"><h3>Risk tolerance</h3><span class="muted">Drag to re-balance the portfolio</span></div>
           <div class="risk-control">
@@ -379,13 +408,14 @@
 
       <!-- GOALS -->
       <section class="view" id="view-goals">
+        <header class="chapter"><h2>Savings <em>goals</em></h2><p>Record money you’ve set aside and track what’s left.</p></header>
         <div class="card">
           <div class="card-head"><h3>Create a goal</h3></div>
           <form class="goal-form" id="goalForm">
-            <input type="text" aria-label="Goal name (e.g. New laptop)" id="goalName" placeholder="Goal name (e.g. New laptop)" required />
-            <input type="number" aria-label="Target ₹" id="goalTarget" placeholder="Target ₹" min="1000" required />
-            <input type="number" aria-label="Saved so far ₹" id="goalSaved" placeholder="Saved so far ₹" min="0" value="0" />
-            <input type="number" aria-label="Monthly ₹" id="goalMonthly" placeholder="Monthly ₹" min="100" required />
+            <label>Goal name<input type="text" aria-label="Goal name (e.g. New laptop)" id="goalName" placeholder="Goal name (e.g. New laptop)" required /></label>
+            <label>Target (₹)<input type="number" aria-label="Target ₹" id="goalTarget" placeholder="Target ₹" min="1000" required /></label>
+            <label>Saved so far (₹)<input type="number" aria-label="Saved so far ₹" id="goalSaved" placeholder="Saved so far ₹" min="0" value="0" /></label>
+            <label>Monthly saving (₹)<input type="number" aria-label="Monthly ₹" id="goalMonthly" placeholder="Monthly ₹" min="100" required /></label>
             <button class="btn btn-primary" type="submit">Add goal</button>
           </form>
         </div>
@@ -394,6 +424,7 @@
 
       <!-- BUDGET -->
       <section class="view" id="view-budget">
+        <header class="chapter"><h2>Monthly <em>budget</em></h2><p>Compare your spending with the plan for each category.</p></header>
         <div id="budgetKpis" class="kpi-row"></div>
         <div class="grid-2">
           <div class="card">
@@ -406,7 +437,7 @@
           </div>
         </div>
         <div class="card">
-          <div class="card-head"><h3>AI-generated budget</h3><span class="muted">adapts to your spending</span></div>
+          <div class="card-head"><h3>Category budgets</h3><span class="muted">adapts to your spending</span></div>
           <div class="table-wrap"><table class="tx-table">
             <thead><tr><th>Category</th><th>Bucket</th><th class="r">Current/mo</th><th class="r">Recommended</th><th class="r">Change</th></tr></thead>
             <tbody id="budgetBody"></tbody>
@@ -416,6 +447,7 @@
 
       <!-- SIMULATOR -->
       <section class="view" id="view-simulator">
+        <header class="chapter"><h2>Spending <em>simulator</em></h2><p>Try a smaller monthly expense and see what you could save.</p></header>
         <div class="sim-tabs">
           <button class="chip active" data-sim="savings">Savings Simulator</button>
           <button class="chip" data-sim="whatif">What-If Scenarios</button>
@@ -453,6 +485,7 @@
 
       <!-- NET WORTH -->
       <section class="view" id="view-networth">
+        <header class="chapter"><h2>Net <em>worth</em></h2><p>Track the difference between what you own and what you owe.</p></header>
         <div id="networthKpis" class="kpi-row"></div>
         <div class="grid-2">
           <div class="card">
@@ -490,9 +523,10 @@
 
       <!-- SUBSCRIPTIONS -->
       <section class="view" id="view-subscriptions">
+        <header class="chapter"><h2>Recurring <em>payments</em></h2><p>Review the charges that come back each month.</p></header>
         <div id="subsKpis" class="kpi-row"></div>
         <div class="card">
-          <div class="card-head"><h3>Detected subscriptions & recurring payments</h3><span class="muted">review & cancel the unused</span></div>
+          <div class="card-head"><h3>Payment history</h3></div>
           <div class="table-wrap"><table class="tx-table">
             <thead><tr><th>Service</th><th>Category</th><th>Cadence</th><th class="r">Amount</th><th class="r">Monthly</th><th class="r">Yearly</th></tr></thead>
             <tbody id="subsBody"></tbody>
@@ -502,6 +536,7 @@
 
       <!-- REPORTS -->
       <section class="view" id="view-reports">
+        <header class="chapter"><h2>Financial <em>reports</em></h2><p>Review your figures before exporting a report.</p></header>
         <div class="card">
           <div class="card-head"><h3>Financial report</h3></div>
           <p class="muted">A summary of your income, spending, subscriptions, health score and recommendations — export it to share or archive.</p>
@@ -518,6 +553,7 @@
 
       <!-- PLANNER -->
       <section class="view" id="view-planner">
+        <header class="chapter"><h2>Savings <em>planner</em></h2><p>Check your emergency fund and explore small ways to save.</p></header>
         <div class="grid-2">
           <div class="card">
             <div class="card-head"><h3>Emergency fund planner</h3><span class="muted">6× monthly spend</span></div>
@@ -544,8 +580,9 @@
 
       <!-- PORTFOLIO LAB -->
       <section class="view" id="view-lab">
+        <header class="chapter"><h2>Portfolio <em>lab</em></h2><p>Compare possible returns across 500 simulated scenarios.</p></header>
         <div class="card">
-          <div class="card-head"><h3>Monte Carlo portfolio simulator</h3><span class="muted">500 market scenarios · inflation-adjusted</span></div>
+          <div class="card-head"><h3>Monte Carlo simulation</h3><span class="muted">Adjusted for inflation</span></div>
           <form class="add-form" id="mcForm">
             <input type="number" aria-label="Monthly investment ₹" id="mcMonthly" placeholder="Monthly investment ₹" value="5000" min="0" />
             <input type="number" aria-label="Years" id="mcYears" placeholder="Years" value="10" min="1" max="40" />
@@ -569,8 +606,9 @@
 
       <!-- FINANCIAL TWIN -->
       <section class="view" id="view-twin">
+        <header class="chapter"><h2>What <em>if?</em></h2><p>See how a major purchase or a change in income could affect you.</p></header>
         <div class="card">
-          <div class="card-head"><h3>Financial Twin</h3><span class="muted">simulate big life decisions on your real finances</span></div>
+          <div class="card-head"><h3>Life events</h3><span class="muted">Choose a scenario</span></div>
           <div class="whatif-grid" id="twinButtons"></div>
         </div>
         <div class="card" id="twinResultCard" style="display:none">
@@ -581,6 +619,7 @@
 
       <!-- ACHIEVEMENTS -->
       <section class="view" id="view-achievements">
+        <header class="chapter"><h2>Your <em>milestones</em></h2><p>Track your saving streak and the badges you’ve earned.</p></header>
         <div id="gameKpis" class="kpi-row"></div>
         <div class="card">
           <div class="card-head"><h3>Badges</h3><span class="muted" id="badgeCount"></span></div>
@@ -594,8 +633,9 @@
 
       <!-- ASSISTANT -->
       <section class="view" id="view-assistant">
+        <header class="chapter"><h2>Ask <em>FinTract</em></h2><p>Explore your spending, savings and goals.</p></header>
         <div class="card chat-card">
-          <div class="card-head"><h3>FinTract Assistant</h3><span class="badge">beta</span></div>
+          <div class="card-head"><h3>Conversation</h3><span class="badge">beta</span></div>
           <div class="chat-log" id="chatLog" role="log" aria-label="Conversation"></div>
           <div class="chat-suggestions" id="chatSuggestions"></div>
           <form class="chat-input" id="chatForm">
@@ -607,12 +647,30 @@
     </main>
   </div>
 
+  <dialog id="savingDialog" aria-labelledby="savingName" aria-describedby="savingSummary">
+    <form id="savingForm">
+      <div class="fineprint">Record savings</div>
+      <h3 id="savingName"></h3>
+      <p id="savingSummary" class="fine"></p>
+      <label for="savingAmount">Amount saved (₹)</label>
+      <input type="number" id="savingAmount" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" required autofocus />
+      <button type="button" id="remainingBtn">Use remaining amount</button>
+      <p class="fine">This updates your goal only. No money is transferred.</p>
+      <p id="savingError" role="alert"></p>
+      <div class="saving-actions">
+        <button type="button" class="btn btn-ghost" id="cancelSaving">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="confirmSaving">Record savings</button>
+      </div>
+    </form>
+  </dialog>
   <!-- toast -->
   <div role="status" aria-live="polite" class="toast-wrap" id="toastWrap"></div>
 
   <script src="vendor/chart.umd.js"></script>
   <script src="js/api.js"></script>
+  <script src="vendor/three.min.js"></script>
   <script src="js/experience.js"></script>
+  <script src="js/finance-scenes.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

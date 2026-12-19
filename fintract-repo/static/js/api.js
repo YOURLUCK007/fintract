@@ -82,6 +82,7 @@
     invest: (risk) => request(`/api/invest/advice${risk ? `?risk=${risk}` : ""}`),
     goals: () => request("/api/goals"),
     addGoal: (payload) => request("/api/goals", { method: "POST", body: payload }),
+    contributeGoal: (id, amount) => request(`/api/goals/${id}/contributions`, { method: "POST", body: { amount } }),
     deleteGoal: (id) => request(`/api/goals/${id}`, { method: "DELETE" }),
     chat: (message) => request("/api/chat", { method: "POST", body: { message } }),
     notifications: () => request("/api/notifications"),
