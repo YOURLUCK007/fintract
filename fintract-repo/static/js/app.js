@@ -7,15 +7,37 @@
   const state = { user: null, plan: "balanced", risk: 3, filter: "All", ws: null, overview: null };
 
   /* ---------- theme ---------- */
+  const glyph = name => `<svg class="glyph" aria-hidden="true"><use href="icons.svg#${name}"></use></svg>`;
+  const escapeHTML = value => {
+    const el = document.createElement("span");
+    el.textContent = value;
+    return el.innerHTML;
+  };
   const applyTheme = (t) => {
     document.documentElement.setAttribute("data-theme", t);
     localStorage.setItem("ft-theme", t);
-    const icon = t === "dark" ? "🌙" : "☀️";
-    ["themeToggleLanding", "themeToggleApp"].forEach((id) => { const b = $("#" + id); if (b) b.textContent = icon; });
-    Object.values(charts).forEach((c) => c && c.update());
+    const dark = t === "dark";
+    for (const b of [$("#themeToggleLanding"), $("#themeToggleApp")]) {
+      b.innerHTML = glyph(dark ? "sun" : "moon");
+      b.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+    }
+    document.dispatchEvent(new Event("fintract:theme"));
+    Object.values(charts).filter(Boolean).forEach(chart => {
+      const opts = chart.config.options;
+      for (const axis of Object.values(opts.scales || {})) {
+        if (axis.grid) axis.grid.color = gridColor();
+        if (axis.ticks) axis.ticks.color = tickColor();
+      }
+      if (opts.plugins?.legend?.labels) opts.plugins.legend.labels.color = tickColor();
+      chart.update("none");
+    });
+    if (state.overview) {
+      renderHeatmap(state.overview.heatmap);
+      drawOverviewCharts(state.overview);
+    }
   };
   const toggleTheme = () => applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
-  applyTheme(localStorage.getItem("ft-theme") || "dark");
+  applyTheme(localStorage.getItem("ft-theme") || "light");
   $("#themeToggleLanding").onclick = toggleTheme;
   $("#themeToggleApp").onclick = toggleTheme;
   const cssVar = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -29,43 +51,22 @@
     setTimeout(() => el.remove(), 3800);
   };
 
-  /* ---------- landing features + hero spark ---------- */
-  const FEATURES = [
-    ["🧾", "Smart expense tracking", "Manual or CSV/PDF import. ML + NLP auto-categorize every transaction."],
-    ["🧠", "AI spending analysis", "Trends, anomalies, recurring subscriptions, and overspend detection."],
-    ["💡", "Saving recommendations", "Realistic actions with estimated monthly savings and reasoning."],
-    ["📈", "Savings forecast engine", "Weekly/monthly/yearly projections across 3 scenarios with confidence bands."],
-    ["💼", "AI investment advisor", "Allocations tuned to income, risk & goals with growth simulations."],
-    ["❤️", "Financial health score", "A 0–100 score across 6 dimensions, with how to improve each."],
-    ["🤖", "Predictive ML models", "Expense, savings, cash-flow, anomaly & suitability models."],
-    ["💬", "AI chat assistant", "Ask natural questions and get grounded, numeric answers."],
-    ["🎯", "Goal planning", "Completion dates & required monthly contributions per goal."],
-    ["🧭", "Money Coach", "A personalized weekly action plan built from your health score, spending and goals."],
-    ["💰", "AI budget generator", "Adaptive 50/30/20 budgets built from your real spending."],
-    ["🧮", "Savings & what-if sims", "Model spending cuts, raises, purchases & inflation instantly."],
-    ["📊", "Net-worth tracker", "Assets vs liabilities with a 5-year growth projection."],
-    ["🔁", "Subscription detector", "Finds recurring payments & their monthly/yearly cost."],
-    ["📄", "PDF & Excel reports", "One-click exportable financial reports you can share."],
-    ["🔐", "Bank-grade security", "JWT, bcrypt hashing, rate limiting & audit logs."],
-  ];
-  $("#featureGrid").innerHTML = FEATURES.map(([i, t, d]) => `<div class="feature"><span class="fi">${i}</span><h3>${t}</h3><p>${d}</p></div>`).join("");
-
-  new Chart($("#heroSpark"), {
-    type: "line",
-    data: { labels: [1, 2, 3, 4, 5, 6], datasets: [{ data: [14, 17, 16, 21, 22.5, 24.4], borderColor: cssVar("--accent"), borderWidth: 2, fill: true, backgroundColor: "rgba(24,212,160,.12)", tension: .4, pointRadius: 0 }] },
-    options: { plugins: { legend: { display: false } }, scales: { x: { display: false }, y: { display: false } }, responsive: true, maintainAspectRatio: false },
-  });
-
   /* ===================== AUTH ===================== */
   let signupMode = false;
   const authOverlay = $("#authOverlay");
-  const showAuth = () => { authOverlay.classList.remove("hidden"); };
-  const hideAuth = () => { authOverlay.classList.add("hidden"); $("#authError").classList.add("hidden"); };
+  const showAuth = () => {
+    if (!authOverlay.open) authOverlay.showModal();
+    (signupMode ? $("#authName") : $("#authEmail")).focus();
+  };
+  const hideAuth = () => authOverlay.close();
+  authOverlay.addEventListener("click", e => { if (e.target === authOverlay) hideAuth(); });
+  authOverlay.addEventListener("close", () => $("#authError").classList.add("hidden"));
   const setAuthMode = (signup) => {
     signupMode = signup;
+    $("#authError").classList.add("hidden");
     $$(".signup-only").forEach((e) => e.classList.toggle("hidden", !signup));
     $("#authTitle").textContent = signup ? "Create your account" : "Welcome back";
-    $("#authSub").textContent = signup ? "Start with a clean slate — add your income, expenses & goals." : "Log in to your dashboard.";
+    $("#authSub").textContent = signup ? "Set up your profile to start tracking your money." : "Log in to your dashboard.";
     $("#authSubmit").textContent = signup ? "Create account" : "Log in";
     $("#authSwitchText").textContent = signup ? "Already have an account?" : "New to FinTract?";
     $("#authSwitch").textContent = signup ? "Log in" : "Create an account";
@@ -78,6 +79,8 @@
 
   $("#authForm").onsubmit = async (e) => {
       e.preventDefault();
+      if ($("#authSubmit").disabled) return;
+      $("#authSubmit").disabled = true;
       const errEl = $("#authError");
       errEl.classList.add("hidden");
       errEl.classList.remove("auth-success");
@@ -100,11 +103,20 @@
       } catch (err) {
         const msg = err.message || "Something went wrong";
         authError(msg);
+      } finally {
+        $("#authSubmit").disabled = false;
         $("#authSubmit").textContent = signupMode ? "Create account" : "Log in";
       }
     };
 
-  $("#authDemo").onclick = async () => {
+  const demoButtons = [$("#authDemo"), $("#watchDemo")];
+  async function enterDemo(e) {
+    if (API.isAuthed()) return bootFromToken();
+    const button = e.currentTarget;
+    button.querySelector(".press-wave")?.remove();
+    const label = button.innerHTML;
+    button.textContent = "Opening demo…";
+    demoButtons.forEach(btn => btn.disabled = true);
     $("#authError").classList.add("hidden");
     try {
       let user;
@@ -115,21 +127,43 @@
         const result = await API.register({ email: "demo@fintract.app", password: "demo1234", full_name: "Demo User", monthly_income: 95000, risk_tolerance: 3 });
         user = result;
       }
-      if (!user) { authError("Could not load demo account. Please refresh and try again."); return; }
+      if (!user) throw new Error("Unable to open the demo. Please try again.");
       await launchApp(user);
-    } catch (err) { authError(err.message); }
-  };
-
-  /* ---------- landing → auth/app ---------- */
-  const onLaunchClick = () => { if (API.isAuthed()) bootFromToken(); else { setAuthMode(false); showAuth(); } };
-  ["enterApp", "enterApp2", "watchDemo"].forEach((id) => { const b = $("#" + id); if (b) b.onclick = onLaunchClick; });
+    } catch (err) {
+      if (!authOverlay.open) { setAuthMode(false); showAuth(); }
+      authError(err.message);
+    } finally {
+      button.innerHTML = label;
+      demoButtons.forEach(btn => btn.disabled = false);
+    }
+  }
+  demoButtons.forEach(button => button.onclick = enterDemo);
+  for (const id of ["enterApp", "enterApp2", "joinTop", "joinBottom"]) {
+    $("#" + id).onclick = () => {
+      if (API.isAuthed()) return bootFromToken();
+      setAuthMode(id !== "enterApp");
+      showAuth();
+    };
+  }
 
   async function bootFromToken() {
     try { const user = await API.me(); await launchApp(user); }
     catch { API.clearToken(); setAuthMode(false); showAuth(); }
   }
 
+  function updateLanding() {
+    const signedIn = API.isAuthed();
+    $("#enterApp").textContent = signedIn ? "Dashboard" : "Log in";
+    $("#watchDemo").hidden = signedIn;
+    $("#joinTop").hidden = signedIn;
+    $("#enterApp2").innerHTML = (signedIn ? "Open dashboard" : "Get started free") + glyph("arrow-right");
+    $("#joinBottom").innerHTML = $("#enterApp2").innerHTML;
+    window.scrollTo(0, 0);
+  }
+
   $("#backHome").onclick = () => {
+    toggleDrawer(false);
+    updateLanding();
     $("#app").classList.add("hidden");
     $("#landing").classList.remove("hidden");
     if (state.ws) { state.ws.close(); state.ws = null; }
@@ -138,22 +172,25 @@
   /* ===================== APP LAUNCH ===================== */
   async function launchApp(user) {
     state.user = user;
+    $("#authPassword").value = "";
     state.risk = user.risk_tolerance || 3;
     hideAuth();
     $("#landing").classList.add("hidden");
     $("#app").classList.remove("hidden");
     window.scrollTo(0, 0);
 
+    $("#today").textContent = new Date().toLocaleDateString("en-IN", { weekday:"long", day:"numeric", month:"long", year:"numeric" });
+    $("#greeting").textContent = (user.full_name || user.email).trim().split(/[\s@]/)[0];
     // personalize sidebar
     const initials = (user.full_name || user.email).split(/[\s@.]/).filter(Boolean).slice(0, 2).map((s) => s[0].toUpperCase()).join("");
     $(".user-chip .avatar").textContent = initials || "U";
     $(".user-chip strong").textContent = user.full_name || user.email.split("@")[0];
     $(".user-chip span").textContent = user.email;
 
+    setupNav();
     connectRealtime();
     await Promise.all([loadOverview(), loadExpenses(), loadGoals()]);
     initChat();
-    setupNav();
   }
 
   /* ---------- realtime ---------- */
@@ -161,7 +198,7 @@
     if (state.ws) return;
     state.ws = API.connectWs((msg) => {
       if (msg.type === "notification") {
-        toast(`🔔 <strong>${msg.title}</strong><br>${msg.body}`);
+        toast(`<strong>${msg.title}</strong><br>${msg.body}`);
         $("#notifBtn").classList.add("has-new");
       } else if (msg.type === "expense_added") {
         loadOverview();
@@ -171,17 +208,31 @@
 
   /* ---------- nav ---------- */
   const titles = { overview: "Overview", coach: "Money Coach", expenses: "Expenses", forecast: "Savings Forecast", invest: "Investments", budget: "Budget", simulator: "Simulator", networth: "Net Worth", subscriptions: "Subscriptions", goals: "Goals", planner: "Planner", lab: "Portfolio Lab", twin: "Financial Twin", achievements: "Achievements", reports: "Reports", assistant: "AI Assistant" };
+  function toggleDrawer(open) {
+    const sidebar = $("#sidebar");
+    const restoreFocus = sidebar.classList.contains("open");
+    sidebar.classList.toggle("open", open);
+    $("#menuToggle").setAttribute("aria-expanded", String(open));
+    $(".content").inert = open;
+    if (open) $("#closeMenu").focus();
+    else if (restoreFocus) $("#menuToggle").focus({ preventScroll: true });
+  }
   let navSetup = false;
   function setupNav() {
     if (navSetup) return; navSetup = true;
     $$(".nav-item").forEach((btn) => btn.onclick = async () => {
-      $$(".nav-item").forEach((b) => b.classList.remove("active"));
+      $$(".nav-item").forEach(b => {
+        b.classList.remove("active");
+        b.removeAttribute("aria-current");
+      });
+      btn.setAttribute("aria-current", "page");
+      window.scrollTo({top: 0, behavior: "instant"});
       btn.classList.add("active");
       const v = btn.dataset.view;
       $$(".view").forEach((s) => s.classList.remove("active"));
       $("#view-" + v).classList.add("active");
       $("#viewTitle").textContent = titles[v];
-      $("#sidebar").classList.remove("open");
+      toggleDrawer(false);
       if (v === "coach") await loadCoach();
       if (v === "forecast") await loadForecast();
       if (v === "invest") await loadInvest();
@@ -195,11 +246,22 @@
       if (v === "twin") loadTwin();
       if (v === "achievements") await loadAchievements();
     });
-    $("#menuToggle").onclick = () => $("#sidebar").classList.toggle("open");
+    $("#menuToggle").onclick = () => toggleDrawer(true);
+    $("#closeMenu").onclick = $("#drawerScrim").onclick = () => toggleDrawer(false);
+    document.addEventListener("keydown", e => {
+      if (e.key === "Escape" && $("#sidebar").classList.contains("open")) toggleDrawer(false);
+    });
+    matchMedia("(max-width: 960px)").addEventListener("change", () => toggleDrawer(false));
+    $("#quickAdd").onclick = () => {
+      $(".nav-item[data-view=expenses]").click();
+      $("#exDesc").focus({ preventScroll: true });
+    };
+    $("#openCoach").onclick = () => $(".nav-item[data-view=coach]").click();
     $("#notifBtn").onclick = async () => {
       const notifs = await API.notifications();
-      if (!notifs.length) return toast("🔔 No notifications yet");
-      notifs.slice(0, 3).forEach((n, i) => setTimeout(() => toast(`🔔 <strong>${n.title}</strong><br>${n.body}`), i * 500));
+      $("#notifBtn").classList.remove("has-new");
+      if (!notifs.length) return toast("No notifications yet");
+      notifs.slice(0, 3).forEach((n, i) => setTimeout(() => toast(`<strong>${n.title}</strong><br>${n.body}`), i * 500));
     };
   }
 
@@ -226,14 +288,14 @@
         <span class="coach-impact">${action.label}</span>
       </button>`;
     }).join("");
-    $$("#coachActions .coach-action").forEach((button) => {
+    $$("#coachActions .coach-action").forEach((button, index) => {
       button.onclick = () => {
         const id = button.dataset.actionId;
         const next = JSON.parse(localStorage.getItem("ft-coach-done") || "{}");
         next[id] = !next[id];
         localStorage.setItem("ft-coach-done", JSON.stringify(next));
         button.classList.toggle("is-done", !!next[id]);
-        button.querySelector(".coach-step").textContent = next[id] ? "✓" : button.querySelector(".coach-step").textContent;
+        button.querySelector(".coach-step").textContent = next[id] ? "✓" : index + 1;
         toast(next[id] ? "Action marked complete" : "Action moved back to your plan");
       };
     });
@@ -258,7 +320,7 @@
         });
         goalButton.hidden = true;
         toast("Emergency fund goal created");
-      } catch (err) { toast(`⚠️ ${err.message}`); }
+      } catch (err) { toast(`${err.message}`); }
     };
   }
 
@@ -267,7 +329,22 @@
     const d = await API.overview();
     state.overview = d;
 
-    $("#kpiRow").innerHTML = d.kpis.map((k) => `<div class="kpi"><div class="k-label">${k.label}</div><div class="k-val">${k.value}</div><div class="k-delta ${k.dir}">${k.delta}</div></div>`).join("");
+    const icons = ["arrow-down-left", "arrow-up-right", "piggy-bank", "percent"];
+    const labels = ["Monthly income", "Spending", "Monthly savings", "Savings rate"];
+    const recent = d.spending.at(-1);
+    const averageOnly = !recent && d.spending.some(n => n > 0);
+    const notes = [
+      "From your profile",
+      averageOnly ? "Monthly average" : "Last 30 days",
+      averageOnly ? "Based on average spend" : "After expenses",
+      "Of monthly income"
+    ];
+    $("#kpiRow").innerHTML = d.kpis.map((k, i) => `
+      <div class="kpi">
+        <div class="k-label">${glyph(icons[i])}${labels[i]}</div>
+        <div class="k-val">${i === 3 ? k.value : inr(Number(k.value.replace(/[^0-9.-]/g, "")))}</div>
+        <div class="k-delta">${notes[i]}</div>
+      </div>`).join("");
 
     // health
     const score = d.health.score;
@@ -276,7 +353,7 @@
     $$(".ring.mini").forEach((r) => r.style.setProperty("--score", r.dataset.score));
     $("#healthBreakdown").innerHTML = d.health.breakdown.map((b) => `<li><div class="row"><span>${b.label}</span><strong>${b.pct}</strong></div><div class="bar"><span style="width:${b.pct}%"></span></div></li>`).join("");
 
-    $("#insightsList").innerHTML = d.insights.map((i) => `<li><span class="em">${i.em}</span><span>${i.text}</span></li>`).join("");
+    $("#insightsList").innerHTML = d.insights.map((i) => `<li><span class="em">${glyph("sparkles")}</span><span>${i.text}</span></li>`).join("");
     renderHeatmap(d.heatmap);
     drawOverviewCharts(d);
   }
@@ -294,9 +371,9 @@
   function baseLineOpts() {
     return {
       responsive: true, maintainAspectRatio: true,
-      plugins: { legend: { labels: { color: tickColor(), boxWidth: 12 } } },
+      plugins: { legend: { position: "bottom", labels: { color: tickColor(), usePointStyle: true, pointStyle: "circle", boxHeight: 7, boxWidth: 9, padding: 17 } } },
       scales: {
-        x: { grid: { color: gridColor() }, ticks: { color: tickColor() } },
+        x: { grid: { display: false }, ticks: { color: tickColor() } },
         y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 1000) + "k" } },
       },
     };
@@ -308,18 +385,23 @@
     charts.incomeSpend = new Chart($("#chartIncomeSpend"), {
       type: "line",
       data: { labels: d.months, datasets: [
-        { label: "Income", data: d.income, borderColor: cssVar("--accent"), backgroundColor: "rgba(24,212,160,.12)", fill: true, tension: .4, pointRadius: 3 },
-        { label: "Spending", data: d.spending, borderColor: cssVar("--danger"), backgroundColor: "rgba(255,107,129,.12)", fill: true, tension: .4, pointRadius: 3 },
+        { label: "Income", data: d.income, borderColor: cssVar("--accent"), backgroundColor: "rgba(9,130,102,.12)", fill: true, tension: .4, pointRadius: 3 },
+        { label: "Spending", data: d.spending, borderColor: cssVar("--danger"), backgroundColor: "rgba(191,79,89,.12)", fill: true, tension: .4, pointRadius: 3 },
       ] },
-      options: baseLineOpts(),
+      options: { ...baseLineOpts(), maintainAspectRatio: false },
     });
 
     destroy("category");
-    charts.category = new Chart($("#chartCategory"), {
-      type: "doughnut",
-      data: { labels: d.categories.map((c) => c.name), datasets: [{ data: d.categories.map((c) => c.value), backgroundColor: d.categories.map((c) => c.color), borderWidth: 0 }] },
-      options: { plugins: { legend: { position: "bottom", labels: { color: tickColor(), boxWidth: 10, font: { size: 10 } } } }, cutout: "62%", responsive: true, maintainAspectRatio: true },
-    });
+    const empty = !d.categories.some(c => c.value > 0);
+    $("#noSpending").hidden = !empty;
+    $("#chartCategory").hidden = empty;
+    if (!empty) {
+      charts.category = new Chart($("#chartCategory"), {
+        type: "doughnut",
+        data: { labels: d.categories.map((c) => c.name), datasets: [{ data: d.categories.map((c) => c.value), backgroundColor: d.categories.map((_,i) => ["#098266","#629adb","#f6b465","#ae97da","#ed827c","#62c0ad","#527c90","#939a59","#cba59d"][i % 9]), borderWidth: 0 }] },
+        options: { plugins: { legend: { position: "bottom", labels: { color: tickColor(), boxWidth: 10, font: { size: 10 } } } }, cutout: "62%", responsive: true, maintainAspectRatio: true },
+      });
+    }
 
     destroy("trend");
     charts.trend = new Chart($("#chartTrend"), {
@@ -347,23 +429,36 @@
     });
   }
 
+  let transactions = [];
+  $("#searchTx").addEventListener("input", drawTx);
   async function renderTx() {
-    const rows = await API.expenses(state.filter);
+    const filter = state.filter;
+    const data = await API.expenses(filter);
+    if (filter !== state.filter) return;
+    transactions = data;
+    drawTx();
+  }
+  function drawTx() {
+    const query = $("#searchTx").value.trim().toLowerCase();
+    const rows = transactions.filter(t =>
+      [t.spent_on, t.category, t.description, t.amount].some(v => String(v).toLowerCase().includes(query))
+    );
     $("#txBody").innerHTML = rows.length ? rows.map((t) => {
-      const flags = [t.is_anomaly ? "⚠️" : "", t.is_duplicate ? "🔁" : ""].join(" ");
-      return `<tr><td>${t.spent_on}</td><td>${t.description} ${flags}</td><td><span class="cat-tag">${t.category}</span></td><td class="r">${inr(t.amount)}</td><td class="r"><button class="tx-del" data-id="${t.id}" title="Delete">🗑️</button></td></tr>`;
-    }).join("") : `<tr><td colspan="5" class="empty">No transactions in this category.</td></tr>`;
+      const flags = [t.is_anomaly ? `<span title="Unusual amount" aria-label="Unusual amount">${glyph("triangle-alert")}</span>` : "",
+        t.is_duplicate ? `<span title="Possible duplicate" aria-label="Possible duplicate">${glyph("copy")}</span>` : ""].join(" ");
+      return `<tr><td>${t.spent_on}</td><td>${escapeHTML(t.description)} ${flags}</td><td><span class="cat-tag">${escapeHTML(t.category)}</span></td><td class="r">${inr(t.amount)}</td><td class="r"><button class="tx-del" data-id="${t.id}" title="Delete" aria-label="Delete">${glyph("trash-2")}</button></td></tr>`;
+    }).join("") : `<tr><td colspan="5" class="empty">${query ? "No transactions match your search." : "No transactions in this category."}</td></tr>`;
     $$("#txBody .tx-del").forEach((b) => b.onclick = async () => {
       await API.deleteExpense(+b.dataset.id);
       await Promise.all([renderTx(), renderAnomalies(), loadOverview()]);
-      toast("🗑️ Transaction deleted");
+      toast("Transaction deleted");
     });
   }
 
   async function renderAnomalies() {
     const { anomalies } = await API.anomalies();
     $("#anomalyList").innerHTML = anomalies.length
-      ? anomalies.map((a) => `<li class="${a.type === "dup" ? "dup" : ""}"><span>${a.type === "dup" ? "🔁" : "⚠️"}</span><span>${a.text}</span></li>`).join("")
+      ? anomalies.map((a) => `<li class="${a.type === "dup" ? "dup" : ""}"><span>${glyph(a.type === "dup" ? "copy" : "triangle-alert")}</span><span>${a.text}</span></li>`).join("")
       : `<li class="empty" style="border:none;background:none">No anomalies detected — your spending looks consistent. ✅</li>`;
   }
 
@@ -372,15 +467,19 @@
     if (expenseFormReady) return; expenseFormReady = true;
     $("#addForm").onsubmit = async (e) => {
       e.preventDefault();
+      const submit = e.currentTarget.querySelector("button[type=submit]");
+      if (submit.disabled) return;
+      submit.disabled = true;
       const description = $("#exDesc").value.trim();
       const amount = +$("#exAmt").value;
       const catSel = $("#exCat").value;
       try {
         const created = await API.addExpense({ description, amount, category: catSel === "auto" ? null : catSel });
-        toast(`✅ Added <strong>${inr(amount)}</strong> → <strong>${created.category}</strong>`);
+        toast(`Added <strong>${inr(amount)}</strong> → <strong>${created.category}</strong>`);
         e.target.reset(); $("#nlpHint").textContent = "";
         await Promise.all([renderTx(), renderAnomalies(), loadOverview()]);
-      } catch (err) { toast(`⚠️ ${err.message}`); }
+      } catch (err) { toast(`${err.message}`); }
+      finally { submit.disabled = false; }
     };
 
     let nlpTimer;
@@ -389,18 +488,33 @@
       const v = e.target.value.trim();
       if (!v || $("#exCat").value !== "auto") { $("#nlpHint").textContent = ""; return; }
       nlpTimer = setTimeout(async () => {
-        try { const r = await API.categorize(v); $("#nlpHint").innerHTML = `🤖 ML predicts: <strong>${r.category}</strong> (${(r.confidence * 100).toFixed(0)}% conf.)`; }
+        try {
+          const prediction = await API.categorize(v);
+          if ($("#exDesc").value.trim() === v && $("#exCat").value === "auto") {
+            $("#nlpHint").innerHTML = `${glyph("tag")} Suggested category · <strong>${escapeHTML(prediction.category)}</strong>`;
+          }
+        }
         catch {}
       }, 350);
     };
 
+    $("#exCat").onchange = () => $("#exDesc").dispatchEvent(new Event("input"));
+
+    $$(".import-row label[for]").forEach(label => {
+      label.onkeydown = event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          label.click();
+        }
+      };
+    });
     $("#csvInput").onchange = async (e) => {
       const file = e.target.files[0]; if (!file) return;
       try {
         const created = await API.importCsv(file);
-        toast(`📎 Imported <strong>${created.length}</strong> transactions`);
+        toast(`Imported <strong>${created.length}</strong> transactions`);
         await Promise.all([renderTx(), renderAnomalies(), loadOverview()]);
-      } catch (err) { toast(`⚠️ Import failed: ${err.message}`); }
+      } catch (err) { toast(`Import failed: ${err.message}`); }
       e.target.value = "";
     };
 
@@ -412,7 +526,7 @@
   function setupVoiceEntry() {
     const btn = $("#voiceBtn");
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { btn.onclick = () => toast("⚠️ Voice input needs Chrome/Edge"); return; }
+    if (!SR) { btn.onclick = () => toast("Voice input needs Chrome/Edge"); return; }
     btn.onclick = () => {
       const rec = new SR();
       rec.lang = "en-IN"; rec.interimResults = false;
@@ -427,7 +541,7 @@
         $("#smartHint").textContent = `🎤 Heard: “${text}” — review & click Add`;
       };
       rec.onerror = (e) => { $("#smartHint").textContent = `⚠️ Voice error: ${e.error}`; };
-      rec.onend = () => { btn.textContent = "🎤 Voice entry"; };
+      rec.onend = () => { btn.innerHTML = glyph("mic") + " Voice entry"; };
       rec.start();
     };
   }
@@ -539,11 +653,11 @@
   async function drawInvest() {
     const d = await API.invest(state.risk);
     $("#allocGrid").innerHTML = d.allocation.map((a, i) => {
-      const color = ["#6c8cff", "#8a6bff", "#18d4a0", "#ffb23e", "#ff6b81", "#46c2ff", "#c98bff"][i % 7];
-      return `<div class="alloc-item" style="border-left-color:${color}"><div class="a-name">${a.name}</div><div class="a-pct">${a.percent}%</div><div class="a-amt">${inr(a.monthly)}/mo</div></div>`;
+      const color = ["#098266", "#629adb", "#62c0ad", "#f6b465", "#ed827c", "#527c90", "#ae97da"][i % 7];
+      return `<div class="alloc-item" style="border-left-color:${color}"><div class="a-name">${escapeHTML(a.name)}</div><div class="a-pct">${a.percent}%</div><div class="a-amt">${inr(a.monthly)}/mo</div></div>`;
     }).join("");
 
-    const colors = d.allocation.map((_, i) => ["#6c8cff", "#8a6bff", "#18d4a0", "#ffb23e", "#ff6b81", "#46c2ff", "#c98bff"][i % 7]);
+    const colors = d.allocation.map((_, i) => ["#098266", "#629adb", "#62c0ad", "#f6b465", "#ed827c", "#527c90", "#ae97da"][i % 7]);
     destroy("allocation");
     charts.allocation = new Chart($("#chartAllocation"), {
       type: "polarArea",
@@ -555,7 +669,7 @@
     charts.growth = new Chart($("#chartGrowth"), {
       type: "line",
       data: { labels: d.growth.labels, datasets: [{ label: `Projected @ ${d.growth.rate}%/yr`, data: d.growth.values, borderColor: cssVar("--primary-2"), backgroundColor: "rgba(138,107,255,.12)", fill: true, tension: .35, pointRadius: 2 }] },
-      options: { ...baseLineOpts(), scales: { x: { grid: { color: gridColor() }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
+      options: { ...baseLineOpts(), scales: { x: { grid: { display: false }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
     });
   }
 
@@ -575,8 +689,8 @@
           });
           e.target.reset();
           await renderGoals();
-          toast("🎯 Goal added — completion date computed");
-        } catch (err) { toast(`⚠️ ${err.message}`); }
+          toast("Goal added — completion date computed");
+        } catch (err) { toast(`${err.message}`); }
       };
     }
   }
@@ -587,14 +701,14 @@
     $$("#goalsGrid .g-del").forEach((b) => b.onclick = async () => {
       await API.deleteGoal(+b.dataset.id);
       await renderGoals();
-      toast("🗑️ Goal removed");
+      toast("Goal removed");
     });
   }
 
   function goalCard(g) {
     return `<div class="goal">
-      <button class="g-del" data-id="${g.id}" title="Delete">🗑️</button>
-      <div class="g-top"><span class="g-emoji">${g.emoji}</span><h4>${g.name}</h4></div>
+      <button class="g-del" data-id="${g.id}" title="Delete" aria-label="Delete">${glyph("trash-2")}</button>
+      <div class="g-top"><span class="g-emoji">${g.emoji}</span><h4>${escapeHTML(g.name)}</h4></div>
       <div class="g-meta"><span>${inr(g.saved_amount)} saved</span><span>${inr(g.target_amount)} goal</span></div>
       <div class="g-bar"><span style="width:${g.percent}%"></span></div>
       <div class="g-meta"><span>${g.percent}% funded</span><span>${inr(g.monthly_contribution)}/mo</span></div>
@@ -689,7 +803,7 @@
     charts.simProjection = new Chart($("#chartSimProjection"), {
       type: "line",
       data: { labels: r.projection_5yr.map((p) => "Yr " + p.year), datasets: [{ label: "Balance @8%", data: r.projection_5yr.map((p) => p.balance), borderColor: cssVar("--primary"), backgroundColor: "rgba(108,140,255,.12)", fill: true, tension: .35, pointRadius: 3 }] },
-      options: { ...baseLineOpts(), scales: { x: { grid: { color: gridColor() }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
+      options: { ...baseLineOpts(), scales: { x: { grid: { display: false }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
     });
   }
 
@@ -702,7 +816,7 @@
   ];
   function buildWhatIf() {
     $("#whatifButtons").innerHTML = WHATIF.map((w, i) => `<button class="chip whatif-btn" data-i="${i}">${w.label}</button>`).join("");
-    $$(".whatif-btn").forEach((b) => b.onclick = async () => {
+    $$("#whatifButtons .whatif-btn").forEach((b) => b.onclick = async () => {
       const w = WHATIF[+b.dataset.i];
       const r = await API.whatIf(w.scenario, w.params);
       $("#whatifResultCard").style.display = "block";
@@ -721,7 +835,7 @@
         charts.whatif = new Chart($("#chartWhatIf"), {
           type: "line",
           data: { labels: r.projection_5yr.map((p) => "Yr " + p.year), datasets: [{ label: "Balance @8%", data: r.projection_5yr.map((p) => p.balance), borderColor: cssVar("--primary-2"), backgroundColor: "rgba(138,107,255,.12)", fill: true, tension: .35, pointRadius: 3 }] },
-          options: { ...baseLineOpts(), scales: { x: { grid: { color: gridColor() }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
+          options: { ...baseLineOpts(), scales: { x: { grid: { display: false }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
         });
       }
     });
@@ -736,15 +850,15 @@
         e.preventDefault();
         try {
           await API.addAsset({ name: $("#assetName").value.trim(), kind: $("#assetKind").value, value: +$("#assetValue").value });
-          e.target.reset(); await loadNetworth(); toast("✅ Asset added");
-        } catch (err) { toast(`⚠️ ${err.message}`); }
+          e.target.reset(); await loadNetworth(); toast("Asset added");
+        } catch (err) { toast(`${err.message}`); }
       };
       $("#liabForm").onsubmit = async (e) => {
         e.preventDefault();
         try {
           await API.addLiability({ name: $("#liabName").value.trim(), balance: +$("#liabBalance").value, monthly_payment: +$("#liabPay").value || 0 });
-          e.target.reset(); await loadNetworth(); toast("✅ Liability added");
-        } catch (err) { toast(`⚠️ ${err.message}`); }
+          e.target.reset(); await loadNetworth(); toast("Liability added");
+        } catch (err) { toast(`${err.message}`); }
       };
     }
     const d = await API.networth();
@@ -755,8 +869,8 @@
       { label: "In 5 years", value: inr(d.projection[d.projection.length - 1].net_worth), note: "projected", dir: "up" },
     ].map((k) => `<div class="kpi"><div class="k-label">${k.label}</div><div class="k-val">${k.value}</div><div class="k-delta ${k.dir}">${k.note}</div></div>`).join("");
 
-    $("#assetList").innerHTML = d.assets.map((a) => `<li><span>${a.name} <em class="muted">(${a.kind})</em></span><span>${inr(a.value)} <button class="tx-del" data-t="a" data-id="${a.id}">🗑️</button></span></li>`).join("") || `<li class="empty">No assets yet.</li>`;
-    $("#liabList").innerHTML = d.liabilities.map((l) => `<li><span>${l.name} <em class="muted">(${l.kind})</em></span><span>${inr(l.balance)} <button class="tx-del" data-t="l" data-id="${l.id}">🗑️</button></span></li>`).join("") || `<li class="empty">No liabilities — debt free! 🎉</li>`;
+    $("#assetList").innerHTML = d.assets.map((a) => `<li><span>${escapeHTML(a.name)} <em class="muted">(${a.kind})</em></span><span>${inr(a.value)} <button class="tx-del" data-t="a" data-id="${a.id}" aria-label="Delete">${glyph("trash-2")}</button></span></li>`).join("") || `<li class="empty">No assets yet.</li>`;
+    $("#liabList").innerHTML = d.liabilities.map((l) => `<li><span>${escapeHTML(l.name)} <em class="muted">(${l.kind})</em></span><span>${inr(l.balance)} <button class="tx-del" data-t="l" data-id="${l.id}" aria-label="Delete">${glyph("trash-2")}</button></span></li>`).join("") || `<li class="empty">No liabilities — debt free! 🎉</li>`;
     $$("#assetList .tx-del, #liabList .tx-del").forEach((b) => b.onclick = async () => {
       if (b.dataset.t === "a") await API.deleteAsset(+b.dataset.id); else await API.deleteLiability(+b.dataset.id);
       await loadNetworth();
@@ -772,7 +886,7 @@
     charts.networthProj = new Chart($("#chartNetworthProj"), {
       type: "line",
       data: { labels: d.projection.map((p) => "Yr " + p.year), datasets: [{ label: "Net worth", data: d.projection.map((p) => p.net_worth), borderColor: cssVar("--primary"), backgroundColor: "rgba(108,140,255,.12)", fill: true, tension: .35, pointRadius: 3 }] },
-      options: { ...baseLineOpts(), scales: { x: { grid: { color: gridColor() }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
+      options: { ...baseLineOpts(), scales: { x: { grid: { display: false }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
     });
   }
 
@@ -813,7 +927,7 @@
 
   async function downloadReport(format) {
     try {
-      toast(`📄 Generating ${format.toUpperCase()}…`);
+      toast(`Generating ${format.toUpperCase()}…`);
       const blob = await API.reportDownload(format);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -821,7 +935,7 @@
       a.download = `fintract-report.${format === "excel" ? "xlsx" : "pdf"}`;
       document.body.appendChild(a); a.click(); a.remove();
       URL.revokeObjectURL(url);
-    } catch (err) { toast(`⚠️ ${err.message}`); }
+    } catch (err) { toast(`${err.message}`); }
   }
 
   /* ===================== PLANNER ===================== */
@@ -847,7 +961,7 @@
     if (dv.allocation.length) {
       charts.diversify = new Chart($("#chartDiversify"), {
         type: "doughnut",
-        data: { labels: dv.allocation.map((a) => a.kind), datasets: [{ data: dv.allocation.map((a) => a.value), backgroundColor: ["#6c8cff", "#18d4a0", "#ffb23e", "#ff6b81", "#8a6bff"], borderWidth: 0 }] },
+        data: { labels: dv.allocation.map((a) => a.kind), datasets: [{ data: dv.allocation.map((a) => a.value), backgroundColor: ["#098266", "#62c0ad", "#f6b465", "#ed827c", "#629adb"], borderWidth: 0 }] },
         options: { plugins: { legend: { position: "bottom", labels: { color: tickColor(), boxWidth: 10, font: { size: 10 } } } }, cutout: "60%", responsive: true, maintainAspectRatio: true },
       });
     }
@@ -889,12 +1003,12 @@
       });
       $("#quizSubmit").onclick = async () => {
         const answers = QUIZ.map((_, qi) => { const sel = $(`.quiz-opt.active[data-q="${qi}"]`); return sel ? +sel.dataset.v : 0; });
-        if (answers.some((a) => !a)) return toast("⚠️ Answer all 5 questions first");
+        if (answers.some((a) => !a)) return toast("Answer all 5 questions first");
         const r = await API.riskQuiz(answers);
         state.risk = r.risk_tolerance;
         $("#mcRisk").value = r.risk_tolerance;
         $("#quizResult").innerHTML = `✅ ${r.summary}`;
-        toast(`🧭 Risk profile set: <strong>${r.profile}</strong>`);
+        toast(`Risk profile set: <strong>${r.profile}</strong>`);
         await runMonteCarlo();
       };
     }
@@ -913,12 +1027,12 @@
     charts.montecarlo = new Chart($("#chartMonteCarlo"), {
       type: "line",
       data: { labels: r.yearly.map((y) => "Yr " + y.year), datasets: [
-        { label: "Optimistic (90th pct)", data: r.yearly.map((y) => y.optimistic), borderColor: "transparent", backgroundColor: "rgba(24,212,160,.10)", fill: "+1", pointRadius: 0, tension: .35 },
+        { label: "Optimistic (90th pct)", data: r.yearly.map((y) => y.optimistic), borderColor: "transparent", backgroundColor: "rgba(9,130,102,.10)", fill: "+1", pointRadius: 0, tension: .35 },
         { label: "Median", data: r.yearly.map((y) => y.median), borderColor: cssVar("--primary"), borderWidth: 3, fill: false, pointRadius: 2, tension: .35 },
-        { label: "Pessimistic (10th pct)", data: r.yearly.map((y) => y.pessimistic), borderColor: "transparent", backgroundColor: "rgba(24,212,160,.10)", fill: "-1", pointRadius: 0, tension: .35 },
-        { label: "Median (inflation-adj.)", data: r.yearly.map((y) => y.median_inflation_adjusted), borderColor: cssVar("--warning") || "#ffb23e", borderDash: [6, 4], fill: false, pointRadius: 0, tension: .35 },
+        { label: "Pessimistic (10th pct)", data: r.yearly.map((y) => y.pessimistic), borderColor: "transparent", backgroundColor: "rgba(9,130,102,.10)", fill: "-1", pointRadius: 0, tension: .35 },
+        { label: "Median (inflation-adj.)", data: r.yearly.map((y) => y.median_inflation_adjusted), borderColor: cssVar("--warning") || "#f6b465", borderDash: [6, 4], fill: false, pointRadius: 0, tension: .35 },
       ] },
-      options: { ...baseLineOpts(), scales: { x: { grid: { color: gridColor() }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
+      options: { ...baseLineOpts(), scales: { x: { grid: { display: false }, ticks: { color: tickColor() } }, y: { grid: { color: gridColor() }, ticks: { color: tickColor(), callback: (v) => "₹" + (v / 100000).toFixed(1) + "L" } } } },
     });
   }
 
@@ -999,29 +1113,46 @@
   }
     const performLogout = () => {
       API.clearToken();
+      state.overview = null;
+      state.filter = "All";
+      $("#searchTx").value = "";
+      $("#authForm").reset();
+      $("#chatLog").replaceChildren();
+      chatReady = false;
+      transactions = [];
+      drawTx();
+      $(".nav-item[data-view=overview]").click();
+      updateLanding();
       $("#app").classList.add("hidden");
       $("#landing").classList.remove("hidden");
-      $("#sidebar").classList.remove("open");
+      toggleDrawer(false);
       if (state.ws) { state.ws.close(); state.ws = null; }
       state.user = null;
       setAuthMode(false);
       showAuth();
-      toast("🚪 Logged out successfully");
+      toast("Logged out successfully");
     };
-    const btnLogoutMain = $("#logoutBtn");
-    if (btnLogoutMain) btnLogoutMain.onclick = performLogout;
-    const btnLogoutTop = $("#logoutBtnTop");
-    if (btnLogoutTop) btnLogoutTop.onclick = performLogout;
-   
+    $("#logoutBtn").onclick = performLogout;
+
 
   /* ---------- Firebase Google sign-in ---------- */
   let _fbAuth = null;
   fetch("/api/auth/firebase-config")
     .then(r => r.json())
-    .then(cfg => {
+    .then(async cfg => {
       if (!cfg.apiKey) return; // Firebase not configured — hide Google button
+      for (const module of ["app", "auth"]) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.onload = resolve;
+          script.onerror = reject;
+          script.src = `https://www.gstatic.com/firebasejs/10.12.0/firebase-${module}-compat.js`;
+          document.head.append(script);
+        });
+      }
       firebase.initializeApp(cfg);
       _fbAuth = firebase.auth();
+      $("#authGoogle").hidden = false;
     })
     .catch(() => {
       const btn = $("#authGoogle");
@@ -1031,6 +1162,7 @@
   $("#authGoogle").onclick = async () => {
     if (!_fbAuth) { authError("Google sign-in not available. Please try again in a moment."); return; }
     const btn = $("#authGoogle");
+    btn.querySelector(".press-wave")?.remove();
     const origText = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = btn.innerHTML.replace("Continue with Google", "Opening Google…");
@@ -1052,8 +1184,6 @@
 
   /* ---------- auto-login if token present ---------- */
   if (API.isAuthed()) {
-    // Keep user on landing but let them click in instantly; optionally auto-enter.
-    // Auto-enter for a smoother return experience:
     bootFromToken();
   }
 })();
