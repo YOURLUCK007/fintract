@@ -5,9 +5,11 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from .config import settings
-from .database import init_db
+from .database import engine, init_db
 from .ml.categorizer import train_model
 from .routers import (
     analytics,
@@ -68,6 +70,21 @@ def on_startup() -> None:
 @app.get("/health", tags=["system"])
 def health() -> dict:
     return {"status": "ok", "app": settings.app_name, "version": app.version}
+
+
+@app.get("/health/database", tags=["system"])
+def database_health() -> JSONResponse:
+    """Check the application schema without fetching records or exposing connection details."""
+    headers = {"Cache-Control": "no-store"}
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT id, saved_amount FROM goals WHERE 1 = 0"))
+    except SQLAlchemyError:
+        return JSONResponse({"status": "unavailable"}, status_code=503, headers=headers)
+    return JSONResponse(
+        {"status": "ok", "storage": "local" if engine.dialect.name == "sqlite" else "external"},
+        headers=headers,
+    )
 
 
 for r in (auth, expenses, analytics, forecast, invest, goals, notifications, chat,
