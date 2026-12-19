@@ -73,11 +73,17 @@
     </section>
     <section class="security-band wrap" id="security">
       <svg class="glyph" aria-hidden="true"><use href="icons.svg#shield-check"></use></svg>
-      <div><h2>Account security</h2><p>FinTract hashes passwords, checks your session on protected requests and limits repeated requests.</p></div>
+      <div><h2>Account security</h2><p>Sign in with Google or verify your Gmail address once with a code. We’ll email you when you sign in with either method.</p></div>
     </section>
     <footer class="lp-footer wrap">
-      <a class="brand" href="#landing"><span class="brand-mark"></span>FinTract</a>
-      <p>For educational use. Projections are estimates and can change.</p>
+      <div class="footer-brand">
+        <a class="brand" href="#landing"><span class="brand-mark"></span>FinTract</a>
+        <p>For educational use. Projections are estimates and can change.</p>
+      </div>
+      <div class="developer-credit">
+        <p>Developed by <strong>Ksreevaikunth</strong></p>
+        <a href="https://github.com/YOURLUCK007" target="_blank" rel="noopener noreferrer" aria-label="Ksreevaikunth on GitHub, @YOURLUCK007 (opens in a new tab)">GitHub <span>@YOURLUCK007</span> <svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-up-right"></use></svg></a>
+      </div>
       <a href="#landing">Back to top <svg class="glyph" aria-hidden="true"><use href="icons.svg#arrow-up"></use></svg></a>
     </footer>
   </div>
@@ -117,6 +123,14 @@
               <option value="4">4 · Growth</option>
               <option value="5">5 · Aggressive</option>
             </select>
+          </div>
+        </div>
+        <div class="auth-field" id="inboxCheck" hidden>
+          <label for="inboxCode">Six-digit code</label>
+          <input type="text" id="inboxCode" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code" aria-describedby="authSub" placeholder="000000" disabled required />
+          <div class="code-actions">
+            <button type="button" id="changeEmail">Change email</button>
+            <button type="button" id="resendCode">Resend code</button>
           </div>
         </div>
         <p role="alert" class="auth-error hidden" id="authError"></p>

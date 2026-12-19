@@ -65,6 +65,11 @@ async def rate_limit_middleware(request: Request, call_next):
 def on_startup() -> None:
     init_db()
     train_model(save=True)  # ensure categorizer artifact exists
+    if os.getenv("RENDER"):
+        # A mail provider outage must not delay app startup or the health check.
+        from threading import Thread
+        from .mail import check_sender
+        Thread(target=check_sender, daemon=True).start()
 
 
 @app.get("/health", tags=["system"])

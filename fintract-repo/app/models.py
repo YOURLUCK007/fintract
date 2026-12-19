@@ -30,7 +30,7 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(255), default="")
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    # Email verification disabled — all accounts are instantly active
+    # Legacy accounts were automatically marked verified. Gmail password proof is separate.
     is_verified: Mapped[bool] = mapped_column(Boolean, default=True)
     verification_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
 
@@ -49,6 +49,17 @@ class User(Base):
     notifications: Mapped[list["Notification"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     assets: Mapped[list["Asset"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     liabilities: Mapped[list["Liability"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+
+
+class GmailVerification(Base):
+    """Pending code or completed inbox check for a password-based Gmail account."""
+    __tablename__ = "gmail_verifications"
+
+    mailbox: Mapped[str] = mapped_column(String(64), primary_key=True)
+    verified_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    code_digest: Mapped[str | None] = mapped_column(String(64))
+    sent_at: Mapped[int] = mapped_column(Integer)
+    attempts_left: Mapped[int] = mapped_column(Integer)
 
 
 class Expense(Base):

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 # ---------- auth ----------
 class UserCreate(BaseModel):
+    verification_code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
     email: EmailStr
     password: str = Field(min_length=6, max_length=128)
     full_name: str = ""

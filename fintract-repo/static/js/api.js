@@ -45,14 +45,19 @@
     // auth
     async register(payload) {
       const data = await request("/api/auth/register", { method: "POST", body: payload, auth: false });
+      if (data.verification_required) return data;
+      if (!data.access_token || !data.user) throw new Error("Please sign in again.");
       setToken(data.access_token);
       return data.user;
     },
-    async login(email, password) {
+    async login(email, password, code) {
       const form = new URLSearchParams();
       form.set("username", email);
       form.set("password", password);
+      if (code) form.set("verification_code", code);
       const data = await request("/api/auth/login", { method: "POST", form, auth: false });
+      if (data.verification_required) return data;
+      if (!data.access_token || !data.user) throw new Error("Please sign in again.");
       setToken(data.access_token);
       return data.user;
     },

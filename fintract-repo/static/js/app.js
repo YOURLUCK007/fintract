@@ -33,8 +33,41 @@
   };
   const hideAuth = () => authOverlay.close();
   authOverlay.addEventListener("click", e => { if (e.target === authOverlay) hideAuth(); });
-  authOverlay.addEventListener("close", () => $("#authError").classList.add("hidden"));
+  let resendTimer;
+  const codeInput = $("#inboxCode");
+  const resend = $("#resendCode");
+  function resetCheck() {
+    clearInterval(resendTimer);
+    $(".auth-card").classList.remove("checking-inbox");
+    $("#inboxCheck").hidden = true;
+    codeInput.disabled = true;
+    codeInput.value = "";
+    $("#authError").classList.add("hidden");
+  }
+  function showCheck(wait) {
+    resetCheck();
+    $(".auth-card").classList.add("checking-inbox");
+    $("#inboxCheck").hidden = false;
+    codeInput.disabled = false;
+    $("#authTitle").textContent = "Check your inbox";
+    $("#authSub").textContent = "Enter the code sent to " + $("#authEmail").value.trim() + ". It expires in 10 minutes.";
+    const until = Date.now() + wait * 1000;
+    const tick = () => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      resend.disabled = left > 0;
+      resend.textContent = left > 0 ? "Resend in " + left + "s" : "Resend code";
+      if (left <= 0) clearInterval(resendTimer);
+    };
+    resendTimer = setInterval(tick, 1000);
+    tick();
+    codeInput.focus();
+  }
+  authOverlay.addEventListener("close", () => {
+    resetCheck();
+    $("#authPassword").value = "";
+  });
   const setAuthMode = (signup) => {
+    resetCheck();
     signupMode = signup;
     $("#authError").classList.add("hidden");
     $$(".signup-only").forEach((e) => e.classList.toggle("hidden", !signup));
@@ -50,37 +83,48 @@
 
   const authError = (msg) => { const el = $("#authError"); el.textContent = msg; el.classList.remove("hidden"); };
 
-  $("#authForm").onsubmit = async (e) => {
-      e.preventDefault();
-      if ($("#authSubmit").disabled) return;
-      $("#authSubmit").disabled = true;
-      const errEl = $("#authError");
-      errEl.classList.add("hidden");
-      errEl.classList.remove("auth-success");
-      $("#authSubmit").textContent = "Please wait…";
-      try {
-        let user;
-        if (signupMode) {
-          const result = await API.register({
-            email: $("#authEmail").value.trim(),
-            password: $("#authPassword").value,
+  $("#changeEmail").onclick = () => {
+    setAuthMode(signupMode);
+    $("#authEmail").focus();
+  };
+  resend.onclick = () => submitCredentials(true);
+  $("#authForm").onsubmit = (e) => {
+    e.preventDefault();
+    submitCredentials(false);
+  };
+  async function submitCredentials(resending) {
+    const submit = $("#authSubmit");
+    if (submit.disabled) return;
+    submit.disabled = true;
+    $("#changeEmail").disabled = true;
+    $("#authError").classList.add("hidden");
+    submit.textContent = resending ? "Sending…" : "Please wait…";
+    const email = $("#authEmail").value.trim();
+    const password = $("#authPassword").value;
+    const verification_code = !resending && !codeInput.disabled ? codeInput.value : undefined;
+    try {
+      const user = signupMode
+        ? await API.register({
+            email, password, verification_code,
             full_name: $("#authName").value.trim(),
             monthly_income: +$("#authIncome").value || 95000,
             risk_tolerance: +$("#authRisk").value || 3,
-          });
-          user = result;
-        } else {
-          user = await API.login($("#authEmail").value.trim(), $("#authPassword").value);
-        }
-        await launchApp(user);
-      } catch (err) {
-        const msg = err.message || "Something went wrong";
-        authError(msg);
-      } finally {
-        $("#authSubmit").disabled = false;
-        $("#authSubmit").textContent = signupMode ? "Create account" : "Log in";
+          })
+        : await API.login(email, password, verification_code);
+      if (user.verification_required) {
+        if (authOverlay.open) showCheck(user.resend_after);
+        return;
       }
-    };
+      await launchApp(user);
+    } catch (err) {
+      authError(err.message || "Something went wrong");
+      if (!codeInput.disabled) codeInput.select();
+    } finally {
+      submit.disabled = false;
+      $("#changeEmail").disabled = false;
+      submit.textContent = !codeInput.disabled ? "Verify and continue" : signupMode ? "Create account" : "Log in";
+    }
+  }
 
   const demoButtons = [$("#authDemo"), $("#watchDemo")];
   async function enterDemo(e) {
@@ -1202,7 +1246,7 @@
 
   /* ---------- Firebase Google sign-in ---------- */
   let _fbAuth = null;
-  fetch("/api/auth/firebase-config")
+  fetch(API.base + "/api/auth/firebase-config")
     .then(r => r.json())
     .then(async cfg => {
       if (!cfg.apiKey) return; // Firebase not configured — hide Google button
@@ -1217,6 +1261,8 @@
       }
       firebase.initializeApp(cfg);
       _fbAuth = firebase.auth();
+      // FinTract owns the session. Keep Firebase sign-in in memory during the exchange.
+      await _fbAuth.setPersistence(firebase.auth.Auth.Persistence.NONE);
       $("#authGoogle").hidden = false;
     })
     .catch(() => {
@@ -1234,6 +1280,10 @@
     try {
       const provider = new firebase.auth.GoogleAuthProvider();
       const result = await _fbAuth.signInWithPopup(provider);
+      if (result.user.emailVerified !== true || !result.user.email) {
+        authError("Please sign in with a verified Google email address.");
+        return;
+      }
       const idToken = await result.user.getIdToken();
       const user = await API.googleAuth(idToken);
       await launchApp(user);
@@ -1242,6 +1292,7 @@
         authError(err.message || "Google sign-in failed. Please try again.");
       }
     } finally {
+      await _fbAuth.signOut().catch(() => {});
       btn.disabled = false;
       btn.innerHTML = origText;
     }

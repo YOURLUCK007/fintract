@@ -1,5 +1,6 @@
 """Application configuration loaded from environment variables."""
 from functools import lru_cache
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,13 +32,12 @@ class Settings(BaseSettings):
     # Base monthly income used for demo seeding (INR)
     default_currency: str = "INR"
 
-    # ── Email via Brevo (HTTPS — free, no domain needed) ─────────────────────
-    # Render blocks outbound SMTP, so we use Brevo's HTTP API instead.
-    # Sign up free at https://brevo.com (300 emails/day free).
-    # Verify your sender email under Senders & IP → Senders, then get an
-    # API key from profile menu → SMTP & API → API Keys.
+    # Transactional email uses Brevo's HTTPS API and a verified sender.
     brevo_api_key: str = ""
-    brevo_from_email: str = ""  # must match a verified sender in your Brevo account
+    # Accept the original truncated spelling on Render. Prefer the full name.
+    brevo_from_email: str = Field(
+        default="", validation_alias=AliasChoices("brevo_from_email", "brevo_from_emai")
+    )
 
     # Public base URL for verification links (no trailing slash).
     # In production set this to your real domain: https://fintract.app
