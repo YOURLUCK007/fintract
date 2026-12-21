@@ -69,6 +69,7 @@
   const setAuthMode = (signup) => {
     resetCheck();
     signupMode = signup;
+    $("#forgotPassword").hidden = signup;
     $("#authError").classList.add("hidden");
     $$(".signup-only").forEach((e) => e.classList.toggle("hidden", !signup));
     $("#authTitle").textContent = signup ? "Create your account" : "Welcome back";
@@ -1216,33 +1217,22 @@
     catch (err) { typing.innerHTML = `${err.message}`; }
     $("#chatLog").scrollTop = $("#chatLog").scrollHeight;
   }
-    const performLogout = () => {
-      API.clearToken();
-      state.overview = null;
-      state.filter = "All";
-      $("#searchTx").value = "";
-      $("#authForm").reset();
-      $("#chatLog").replaceChildren();
-      chatReady = false;
-      transactions = [];
-      drawTx();
-      Scenes.reset();
-      $(".nav-item[data-view=overview]").click();
-      updateLanding();
-      $("#app").classList.add("hidden");
-      $("#landing").classList.remove("hidden");
-    Scenes.show("landing");
-      toggleDrawer(false);
-      if (state.ws) { state.ws.close(); state.ws = null; }
-      state.user = null;
-      earned=null;
-      document.dispatchEvent(new Event("fintract:reset"));
-      setAuthMode(false);
-      showAuth();
-      toast("Logged out successfully");
-    };
-    $("#logoutBtn").onclick = performLogout;
-
+  $("#logoutBtn").onclick = async () => {
+    const previous = API.getToken();
+    $("#logoutBtn").disabled = true;
+    if (state.ws) { state.ws.close(); state.ws = null; }
+    let note = "You’ve logged out.";
+    try {
+      await API.logout();
+    } catch {
+      note = "Signed out locally. We couldn’t confirm sign-out on the server.";
+    }
+    if (previous !== API.getToken()) return;
+    API.clearToken();
+    sessionStorage.setItem("ft-login-note", note);
+    // Discard financial data, open dialogs, charts and pending requests together.
+    location.reload();
+  };
 
   /* ---------- Firebase Google sign-in ---------- */
   let _fbAuth = null;
@@ -1299,7 +1289,13 @@
   };
 
   /* ---------- auto-login if token present ---------- */
+  const note = sessionStorage.getItem("ft-login-note");
+  sessionStorage.removeItem("ft-login-note");
   if (API.isAuthed()) {
     bootFromToken();
+  } else if (note) {
+    setAuthMode(false);
+    $("#authSub").textContent = note;
+    showAuth();
   }
 })();

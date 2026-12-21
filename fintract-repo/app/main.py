@@ -84,6 +84,8 @@ def database_health() -> JSONResponse:
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT id, saved_amount FROM goals WHERE 1 = 0"))
+            connection.execute(text("SELECT id, revoked_at FROM login_sessions WHERE 1 = 0"))
+            connection.execute(text("SELECT user_id, sent_at FROM password_resets WHERE 1 = 0"))
     except SQLAlchemyError:
         return JSONResponse({"status": "unavailable"}, status_code=503, headers=headers)
     return JSONResponse(

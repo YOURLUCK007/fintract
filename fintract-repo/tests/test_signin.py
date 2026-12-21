@@ -11,12 +11,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app import inbox, mail
+from app import inbox, mail, realtime, recovery
 from app.auth import hash_password
 from app.config import Settings, settings
 from app.database import Base, get_db
-from app.models import GmailVerification, User
-from app.routers import auth
+from app.models import AuditLog, GmailVerification, LoginSession, PasswordReset, User
+from app.routers import auth, ws
 from app.utils import RateLimiter
 
 
@@ -27,6 +27,11 @@ def service(monkeypatch):
     sessions = sessionmaker(engine)
     api = FastAPI()
     api.include_router(auth.router)
+    api.include_router(ws.router)
+    monkeypatch.setattr(realtime, "SessionLocal", sessions)
+    monkeypatch.setattr(recovery, "_requests", RateLimiter(12, 3600))
+    monkeypatch.setattr(recovery, "_by_mailbox", RateLimiter(5, 3600))
+    monkeypatch.setattr(recovery, "_checks", RateLimiter(30, 3600))
 
     def database():
         with sessions() as db:
@@ -194,3 +199,194 @@ def test_old_render_variable_and_canonical_name(monkeypatch):
     assert Settings(_env_file=None).brevo_from_email == "legacy@example.com"
     monkeypatch.setenv("BREVO_FROM_EMAIL", "mail@example.com")
     assert Settings(_env_file=None).brevo_from_email == "mail@example.com"
+
+
+def bearer(response):
+    return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+
+def signup(client, email="person@example.com"):
+    return bearer(client.post("/api/auth/register", json={"email": email, "password": "first-password"}))
+
+
+def login(client, email="person@example.com", password="first-password"):
+    return client.post("/api/auth/login", data={"username": email, "password": password},
+                       headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/130 Edg/130"})
+
+
+def request_reset(client, email="person@example.com"):
+    return client.post("/api/auth/forgot-password", json={"email": email})
+
+
+def finish_reset(client, code, email="person@example.com", password="second-password"):
+    return client.post("/api/auth/reset-password",
+                       json={"email": email, "code": code, "new_password": password})
+
+
+def test_recovery_is_private_and_limited(service):
+    client, sessions, sender, _ = service
+    signup(client)
+    google(client)
+    with sessions() as db:
+        db.add(User(email="disabled@example.com", hashed_password="unused", is_active=False))
+        db.commit()
+    sender.reset_mock()
+    expected = request_reset(client)
+    assert expected.status_code == 202 and "access_token" not in expected.json()
+    assert sender.call_args.kwargs["json"]["subject"] == "Reset your FinTract password"
+    for address in ("person@example.com", "disabled@example.com", "unknown@example.com",
+                    "demo@fintract.app", "member@gmail.com"):
+        response = request_reset(client, address)
+        assert response.status_code == 202 and response.json() == expected.json()
+    assert sender.call_count == 1
+    with sessions() as db:
+        row = db.query(PasswordReset).one()
+        assert len(row.code_digest) == 64 and row.attempts_left == 5
+
+
+def test_reset_is_single_use_and_revokes_all_sessions(service):
+    client, sessions, sender, _ = service
+    first = signup(client)
+    second = bearer(login(client))
+    unrelated = signup(client, "elsewhere@example.com")
+    request_reset(client)
+    code = code_from(sender)
+    assert finish_reset(client, code, "elsewhere@example.com").status_code == 400
+    assert finish_reset(client, code, password="short").status_code == 422
+    assert finish_reset(client, code, password="₹" * 25).status_code == 400
+    assert client.get("/api/auth/me", headers=first).status_code == 200
+    done = finish_reset(client, code)
+    assert done.status_code == 200 and "access_token" not in done.json()
+    assert sender.call_args.kwargs["json"]["subject"] == "Your FinTract password changed"
+    assert "second-password" not in str(sender.call_args)
+    assert finish_reset(client, code).status_code == 400
+    assert all(client.get("/api/auth/me", headers=h).status_code == 401 for h in [first, second])
+    assert client.get("/api/auth/me", headers=unrelated).status_code == 200
+    assert login(client).status_code == 401
+    assert login(client, password="second-password").status_code == 200
+    with sessions() as db:
+        assert not db.query(PasswordReset).count()
+
+
+@pytest.mark.parametrize("reason", ["expired", "too many attempts", "delivery failure"])
+def test_invalid_reset_keeps_password_and_sessions(service, reason):
+    client, sessions, sender, _ = service
+    current = signup(client)
+    if reason == "delivery failure":
+        sender.return_value = httpx.Response(401)
+    assert request_reset(client).status_code == 202
+    code = code_from(sender)
+    if reason == "expired":
+        with sessions() as db:
+            db.query(PasswordReset).one().sent_at -= 601
+            db.commit()
+    elif reason == "too many attempts":
+        wrong = f"{(int(code) + 1) % 1000000:06d}"
+        for _ in range(5):
+            assert finish_reset(client, wrong).status_code == 400
+    assert finish_reset(client, code).status_code == 400
+    assert client.get("/api/auth/me", headers=current).status_code == 200
+    assert login(client).status_code == 200
+
+
+def test_gmail_recovery_proves_mailbox(service):
+    client, sessions, sender, _ = service
+    with sessions() as db:
+        db.add(User(email="Person@gmail.com", hashed_password=hash_password("old-password")))
+        db.commit()
+    request_reset(client, "person@gmail.com")
+    assert finish_reset(client, code_from(sender), "person@gmail.com").status_code == 200
+    assert login(client, "person@gmail.com", "second-password").json().get("access_token")
+
+
+def test_session_controls_preserve_other_accounts_and_close_sockets(service):
+    client, sessions, _, _ = service
+    mine = signup(client)
+    second = bearer(login(client))
+    foreign = signup(client, "someone@example.com")
+    endpoint = "/api/auth/sessions"
+    assert client.get(endpoint).status_code == 401
+    result = client.get(endpoint, headers=mine)
+    assert result.headers["cache-control"] == "no-store"
+    active = result.json()["active"]
+    assert len(active) == 2
+    target = next(item for item in active if not item["current"])
+    assert target["device"] == "Edge on Windows" and target["method"] == "Password"
+    assert "access_token" not in result.text and "hashed_password" not in result.text
+    url = endpoint + "/" + target["id"]
+    assert client.delete(url, headers=foreign).status_code == 404
+    assert client.delete(url, headers=second).status_code == 404
+    with client.websocket_connect("/ws") as sock:
+        sock.send_text(second["Authorization"][7:])
+        assert sock.receive_json()["type"] == "connected"
+        assert client.delete(url, headers=mine).json()["signed_out"] == 1
+        assert sock.receive()["code"] == 4401
+    with client.websocket_connect("/ws") as sock:
+        sock.send_text(second["Authorization"][7:])
+        assert sock.receive()["code"] == 4401
+    assert client.get(endpoint, headers=second).status_code == 401
+    assert client.get(endpoint, headers=mine).json()["history"][0]["status"] == "Signed out"
+    more = [bearer(login(client)), bearer(login(client))]
+    assert client.delete(endpoint + "/others", headers=mine).json()["signed_out"] == 2
+    assert all(client.get(endpoint, headers=h).status_code == 401 for h in more)
+    assert client.get(endpoint, headers=foreign).status_code == 200
+    assert client.post("/api/auth/logout", headers=mine).status_code == 200
+    assert client.get(endpoint, headers=mine).status_code == 401
+
+
+def test_demo_cannot_see_or_end_another_browser(service):
+    client, sessions, _, _ = service
+    address = "demo@fintract.app"
+    with sessions() as db:
+        db.add(User(email=address, hashed_password=hash_password("first-password")))
+        db.commit()
+    first, second = bearer(login(client, address)), bearer(login(client, address))
+    result = client.get("/api/auth/sessions", headers=first).json()
+    assert result["demo"] and len(result["active"]) == 1 and not result["history"]
+    assert client.delete("/api/auth/sessions/others", headers=first).status_code == 403
+    assert client.get("/api/auth/me", headers=second).status_code == 200
+
+
+def test_session_expiry_and_google_history(service):
+    client, sessions, _, _ = service
+    first = bearer(google(client))
+    with sessions() as db:
+        db.query(LoginSession).one().expires_at = int(time.time()) - 1
+        db.commit()
+    assert client.get("/api/auth/me", headers=first).status_code == 401
+    result = client.get("/api/auth/sessions", headers=bearer(google(client))).json()
+    assert result["history"][0]["status"] == "Expired"
+    assert result["active"][0]["method"] == "Google"
+
+
+def test_only_own_successful_legacy_signins_appear_once(service):
+    client, sessions, _, _ = service
+    me = signup(client)
+    other = signup(client, "another@example.com")
+    with sessions() as db:
+        uid = db.query(User).filter_by(email="person@example.com").one().id
+        db.add(AuditLog(user_id=uid, action="user.login.google", ip="192.0.2.1"))
+        db.add(AuditLog(user_id=uid, action="user.login_failed"))
+        db.commit()
+    response = client.get("/api/auth/sessions", headers=me)
+    history = response.json()["history"]
+    assert len(history) == 1 and history[0]["method"] == "Google"
+    assert history[0]["device"] == "Device not recorded" and "192.0.2.1" not in response.text
+    assert not client.get("/api/auth/sessions", headers=other).json()["history"]
+
+
+def test_resend_replaces_the_old_code_and_limits_sends(service, monkeypatch):
+    client, sessions, sender, _ = service
+    signup(client)
+    values = iter(range(110000, 110010))
+    monkeypatch.setattr(recovery.secrets, "randbelow", lambda _: next(values))
+    for _ in range(6):
+        assert request_reset(client).status_code == 202
+        with sessions() as db:
+            row = db.query(PasswordReset).one()
+            if sender.call_count < 5:
+                row.sent_at -= 61
+                db.commit()
+    assert sender.call_count == 5
+    assert finish_reset(client, "110000").status_code == 400
+    assert finish_reset(client, code_from(sender)).status_code == 200

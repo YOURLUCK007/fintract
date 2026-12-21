@@ -94,8 +94,26 @@ def send_login_alert(recipient: str, via_google: bool, when: datetime, event_id:
     method = "Google" if via_google else "your FinTract password"
     advice = "If this was you, no action is needed. If you don’t recognize this sign-in, "
     advice += ("review your Google Account security immediately." if via_google else
-               "secure your Gmail inbox and contact the FinTract administrator immediately.")
+               "reset your FinTract password and secure your email account.")
     return _send(
         recipient, "New sign-in to FinTract", "You’ve signed in to FinTract.",
         f"You signed in with {method} on {stamp}.", advice, event_id,
+    )
+
+
+def send_reset_code(recipient: str, code: str) -> bool:
+    return _send(
+        recipient, "Reset your FinTract password", f"Your reset code is {code}",
+        "Enter this code in FinTract within 10 minutes to choose a new password.",
+        "Never share this code. If you didn’t request a reset, ignore this email. Your password is unchanged.",
+        secrets.token_hex(16),
+    )
+
+
+def send_password_changed(recipient: str) -> bool:
+    return _send(
+        recipient, "Your FinTract password changed", "Your password was reset.",
+        "We signed out every device. Use your new password the next time you log in.",
+        "If this wasn’t you, secure your email account and reset your FinTract password immediately.",
+        secrets.token_hex(16),
     )

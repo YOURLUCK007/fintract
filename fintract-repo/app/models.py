@@ -51,6 +51,30 @@ class User(Base):
     liabilities: Mapped[list["Liability"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
 
+class PasswordReset(Base):
+    """One live challenge per password account. No plaintext codes."""
+    __tablename__ = "password_resets"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    code_digest: Mapped[str] = mapped_column(String(64))
+    sent_at: Mapped[int] = mapped_column(Integer)
+    attempts_left: Mapped[int] = mapped_column(Integer)
+
+
+class LoginSession(Base):
+    """The public ID identifies a sign-in. Authentication also requires a signed JWT."""
+    __tablename__ = "login_sessions"
+
+    id: Mapped[str] = mapped_column(String(48), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    method: Mapped[str] = mapped_column(String(16))
+    device: Mapped[str] = mapped_column(String(64))
+    signed_in_at: Mapped[int] = mapped_column(Integer)
+    expires_at: Mapped[int] = mapped_column(Integer)
+    revoked_at: Mapped[int | None] = mapped_column(Integer)
+    user: Mapped["User"] = relationship()
+
+
 class GmailVerification(Base):
     """Pending code or completed inbox check for a password-based Gmail account."""
     __tablename__ = "gmail_verifications"

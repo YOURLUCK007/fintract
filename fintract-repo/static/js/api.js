@@ -17,10 +17,23 @@
   const setToken = (t) => localStorage.setItem(TOKEN_KEY, t);
   const clearToken = () => localStorage.removeItem(TOKEN_KEY);
 
+  function sessionEnded(token) {
+    if (!token || token !== getToken()) return;
+    clearToken();
+    sessionStorage.setItem("ft-login-note", "Your session ended. Please log in again.");
+    location.reload();
+  }
+
+  // Never leave an old dashboard visible when another tab switches accounts.
+  window.addEventListener("storage", event => {
+    if (event.key === TOKEN_KEY || event.key === null) location.reload();
+  });
+
   async function request(path, { method = "GET", body, form, auth = true } = {}) {
     const headers = {};
     const opts = { method, headers };
-    if (auth && getToken()) headers["Authorization"] = `Bearer ${getToken()}`;
+    const token = auth && getToken();
+    if (token) headers.Authorization = "Bearer " + token;
     if (form) {
       opts.body = form; // FormData / URLSearchParams
     } else if (body !== undefined) {
@@ -28,6 +41,7 @@
       opts.body = JSON.stringify(body);
     }
     const res = await fetch(`${BASE}${path}`, opts);
+    if (res.status === 401 && path !== "/api/auth/logout") sessionEnded(token);
     if (res.status === 204) return null;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -66,6 +80,15 @@
       setToken(data.access_token);
       return data.user;
     },
+    forgotPassword: email => request("/api/auth/forgot-password", {
+      method: "POST", body: { email }, auth: false,
+    }),
+    resetPassword: (email, code, new_password) => request("/api/auth/reset-password", {
+      method: "POST", body: { email, code, new_password }, auth: false,
+    }),
+    sessions: () => request("/api/auth/sessions"),
+    revoke: id => request("/api/auth/sessions/" + encodeURIComponent(id), { method: "DELETE" }),
+    logout: () => request("/api/auth/logout", { method: "POST" }),
     me: () => request("/api/auth/me"),
     updateMe: (payload) => request("/api/auth/me", { method: "PATCH", body: payload }),
 
@@ -128,7 +151,11 @@
       const token = getToken();
       if (!token) return null;
       const wsBase = (BASE || window.location.origin).replace(/^http/, "ws");
-      const ws = new WebSocket(`${wsBase}/ws?token=${token}`);
+      const ws = new WebSocket(wsBase + "/ws");
+      ws.onopen = () => ws.send(token);
+      ws.onclose = event => {
+        if (event.code === 4401) sessionEnded(token);
+      };
       ws.onmessage = (ev) => {
         try { onMessage(JSON.parse(ev.data)); } catch (_) {}
       };

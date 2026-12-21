@@ -835,3 +835,28 @@ body:has(.reward) .toast-wrap{visibility:hidden}
  .reward-copy p{font-size:.8rem}
 }
 .orbit-main h2 em{font:italic 400 1em/1 var(--serif);color:var(--primary)}
+
+/* Account recovery and sign-in history */
+.password-label, .device-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.security-link { font:600 .84rem var(--font); color:var(--primary); padding:5px 0; }
+.security-link:hover { text-decoration:underline; text-underline-offset:3px; }
+#recoveryBack { display:block; margin:16px auto 0; }
+#recoveryFields { padding:0; border:0; min-width:0; }
+#recoveryCode { font-variant-numeric:tabular-nums; letter-spacing:.28em; text-align:center; font-size:1.35rem; }
+#recoveryHint { overflow-wrap:anywhere; }
+#devicesDialog { width:min(540px,94%); }
+#devicesDialog .fineprint { color:var(--primary); margin:6px 0 16px; }
+#devicesDialog h3 { font-size:.93rem; margin:22px 0 4px; color:var(--text); }
+#devicesDialog ul { list-style:none; padding:0; }
+#devicesStatus, .device-row small, .device-state { color:var(--text-dim); font-size:.82rem; }
+.device-row { padding:15px 0; font-size:.92rem; border-top:1px solid var(--border); }
+.device-row small { display:block; margin-top:4px; line-height:1.45; }
+.device-row .security-link, .device-state { flex-shrink:0; }
+.device-row .current-device { color:var(--primary); font-weight:600; }
+#endOthers { margin-top:10px; }
+#devicesDialog [hidden], #recoveryDialog [hidden], #forgotPassword[hidden] { display:none; }
+@media (max-width:440px) {
+  .device-row { align-items:start; gap:6px; flex-wrap:wrap; }
+  #devicesDialog .auth-card h2 { font-size:2rem; }
+  #recoveryForm input { min-width:0; font-size:1rem; }
+}
