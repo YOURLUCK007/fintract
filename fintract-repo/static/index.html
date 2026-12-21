@@ -8,7 +8,7 @@
   <link rel="preload" href="fonts/instrument-serif-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/dm-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="fonts/instrument-serif-latin-400-italic.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/styles.css?v=3" />
   <link rel="icon" href="mark.svg" />
 </head>
 <body>
@@ -73,7 +73,7 @@
     </section>
     <section class="security-band wrap" id="security">
       <svg class="glyph" aria-hidden="true"><use href="icons.svg#shield-check"></use></svg>
-      <div><h2>Account security</h2><p>Sign in with Google or verify your Gmail address once with a code. We’ll email you when you sign in with either method.</p></div>
+      <div><h2>Account security</h2><p>Sign in with Google or verify your email once with a six-digit code. You can review your devices and sign out other browsers at any time.</p></div>
     </section>
     <footer class="lp-footer wrap">
       <div class="footer-brand">
@@ -103,7 +103,8 @@
         </div>
         <div class="auth-field">
           <label for="authEmail">Email</label>
-          <input type="email" id="authEmail" placeholder="you@example.com" autocomplete="email" required />
+          <input type="email" id="authEmail" placeholder="you@example.com" autocomplete="email" autocapitalize="none" spellcheck="false" maxlength="254" aria-describedby="emailHint" required />
+          <span id="emailHint" class="auth-error" role="alert" hidden>Enter a complete email address, like name@example.com.</span>
         </div>
         <div class="auth-field">
           <div class="password-label">
@@ -137,6 +138,7 @@
           </div>
         </div>
         <p role="alert" class="auth-error hidden" id="authError"></p>
+        <p class="auth-switch" id="hasAccount" hidden>Already registered? <a href="#" id="codeLogin">Log in</a></p>
         <button class="btn btn-primary full btn-lg" type="submit" id="authSubmit">Log in</button>
       </form>
       <p class="auth-switch">
@@ -746,7 +748,7 @@
   <script src="vendor/three.min.js"></script>
   <script src="js/experience.js"></script>
   <script src="js/finance-scenes.js"></script>
-  <script src="js/security.js"></script>
-  <script src="js/app.js?v=2"></script>
+  <script src="js/security.js?v=3"></script>
+  <script src="js/app.js?v=3"></script>
 </body>
 </html>

@@ -18,16 +18,21 @@ from sqlalchemy.orm import Session
 from ..auth import current_session, get_current_user, hash_password, start_session, verify_password
 from ..config import settings
 from ..database import get_db
-from ..inbox import check_inbox, confirm_inbox, is_gmail
+from ..inbox import (DEMO_EMAIL, account_address, check_inbox, confirm_inbox, is_gmail,
+                     pending_verification, typed_address)
 from ..mail import send_login_alert
 from ..models import AuditLog, LoginSession, User
 from ..realtime import manager
-from ..recovery import (DEMO_EMAIL, RecoverEmail, ResetPassword, find_user, issue_code,
+from ..recovery import (RecoverEmail, ResetPassword, find_user, issue_code,
                         reset_credentials, throttle_request)
 from ..schemas import Token, UserCreate, UserOut, UserUpdate
 from ..utils import write_audit
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+# Also check a password hash for unknown addresses so the response does not
+# disclose which email addresses have an account through a fast failure.
+_DUMMY_HASH = hash_password(secrets.token_urlsafe(32))
+
 
 def _client_ip(request: Request) -> str:
     return request.client.host if request.client else ""
@@ -145,17 +150,22 @@ def google_auth(payload: GoogleAuthRequest, request: Request, tasks: BackgroundT
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register(payload: UserCreate, request: Request, tasks: BackgroundTasks, db: Session = Depends(get_db)):
-    existing = find_user(db, payload.email)
-    if existing:
-        raise HTTPException(status_code=400, detail="Email already registered")
+    address = account_address(payload.email)
+    is_demo = address == DEMO_EMAIL
+    if find_user(db, address):
+        if is_demo:
+            raise HTTPException(400, "Use the demo button to sign in.")
+        if payload.verification_code:
+            raise HTTPException(400, "That code is no longer valid. Request a new code.")
+        # Do not replace an existing user's proof or expose registration status.
+        return pending_verification()
 
-    proof = check_inbox(db, payload.email, None, payload.verification_code, _client_ip(request))
+    proof = check_inbox(db, address, None, payload.verification_code, _client_ip(request))
     if isinstance(proof, JSONResponse):
         return proof
-    is_demo = payload.email.lower() == DEMO_EMAIL
 
     user = User(
-        email=payload.email.lower() if is_gmail(payload.email) else payload.email,
+        email=address,
         full_name=payload.full_name or payload.email.split("@")[0].title(),
         hashed_password=hash_password(payload.password),
         monthly_income=payload.monthly_income,
@@ -189,10 +199,11 @@ def register(payload: UserCreate, request: Request, tasks: BackgroundTasks, db: 
 def login(request: Request, tasks: BackgroundTasks, form: OAuth2PasswordRequestForm = Depends(),
           verification_code: str | None = Form(default=None, pattern=r"^[0-9]{6}$"),
           db: Session = Depends(get_db)):
-    user = find_user(db, form.username)
-    original_hash = user.hashed_password if user else None
-    if not user or not verify_password(form.password, original_hash):
-        write_audit(db, "user.login_failed", ip=_client_ip(request), detail=form.username)
+    address = account_address(typed_address(form.username))
+    user = find_user(db, address)
+    original_hash = user.hashed_password if user else _DUMMY_HASH
+    if not verify_password(form.password, original_hash) or not user:
+        write_audit(db, "user.login_failed", ip=_client_ip(request))
         raise HTTPException(status_code=401, detail="Incorrect email or password")
 
     if not user.is_active:

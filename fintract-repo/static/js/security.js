@@ -86,6 +86,7 @@
         await API.resetPassword(address, code.value, password.value);
         if (attempt !== generation || !recovery.open) return;
         byId("authEmail").value = address;
+        byId("authEmail").dispatchEvent(new Event("input"));
         byId("authSub").textContent = "Password updated. All devices are signed out. Log in with your new password.";
         recovery.close();
         byId("authPassword").focus();

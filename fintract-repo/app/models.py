@@ -30,7 +30,7 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(255), default="")
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    # Legacy accounts were automatically marked verified. Gmail password proof is separate.
+    # Legacy accounts were automatically marked verified. Password inbox proof is separate.
     is_verified: Mapped[bool] = mapped_column(Boolean, default=True)
     verification_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
 
@@ -75,8 +75,8 @@ class LoginSession(Base):
     user: Mapped["User"] = relationship()
 
 
-class GmailVerification(Base):
-    """Pending code or completed inbox check for a password-based Gmail account."""
+class InboxVerification(Base):
+    """One-time inbox proof. Keep the original table and existing Gmail proofs."""
     __tablename__ = "gmail_verifications"
 
     mailbox: Mapped[str] = mapped_column(String(64), primary_key=True)

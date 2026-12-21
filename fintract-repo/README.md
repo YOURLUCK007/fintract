@@ -87,12 +87,12 @@ Click the **Deploy to Render** button above, or:
 
 > **Note:** Uses SQLite by default. Set `DATABASE_URL` to a PostgreSQL URL for production persistence.
 
-## Google and Gmail sign-in
+## Google and password sign-in
 
 Configure the Firebase web app for this deployment and authorize the site domain in Firebase Authentication. Set `GOOGLE_API_KEY` for the Firebase web client. Set `BREVO_API_KEY` and `BREVO_FROM_EMAIL` using server environment variables. The sender must be active in Brevo. The legacy variable `BREVO_FROM_EMAI` also works. Use a long, private, stable `SECRET_KEY`.
 
 - Google sign-in requires a recent Firebase sign-in through Google with a verified email. The server checks the token against the configured Firebase project.
-- A Gmail or Googlemail password account requires an inbox code at registration, or on the first password login for an existing account. An HTTP 202 response with `verification_required` has no session token. Repeat the request with the six-digit `verification_code`. Codes last ten minutes, allow five attempts, and can be resent after a minute.
-- The app creates `gmail_verifications` at startup. Only a completed password inbox check is remembered for subsequent password logins. Rotating the application secret requires users to verify again.
+- All password accounts except the public demo require a one-time inbox code at registration or on the first password login without a recorded proof. The server checks the email format and checks domain mail routing before sending. DNS timeouts still require inbox verification. An HTTP 202 response with `verification_required` has no session token. Repeat the request with the six-digit `verification_code`. Codes last ten minutes, allow five attempts, and can be resent after a minute.
+- The `gmail_verifications` table retains its original name to preserve existing proofs and now covers every provider. Completing a password reset also verifies that inbox. Rotating the application secret requires users to verify again.
 - The server requests a sign-in alert after successful Google and Gmail sessions. Session restores and demo logins do not trigger emails. A delivery outage blocks a pending inbox check but leaves already verified logins available.
 - Run `python -m pytest -q tests/test_signin.py` to exercise the flows with simulated email delivery and an isolated database.

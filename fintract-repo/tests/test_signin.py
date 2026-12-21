@@ -3,6 +3,8 @@ import re
 import time
 from unittest.mock import Mock
 
+import dns.exception
+import dns.resolver
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -13,9 +15,10 @@ from sqlalchemy.pool import StaticPool
 
 from app import inbox, mail, realtime, recovery
 from app.auth import hash_password
+from app.inbox import check_mail_domain
 from app.config import Settings, settings
 from app.database import Base, get_db
-from app.models import AuditLog, GmailVerification, LoginSession, PasswordReset, User
+from app.models import AuditLog, InboxVerification, LoginSession, PasswordReset, User
 from app.routers import auth, ws
 from app.utils import RateLimiter
 
@@ -38,6 +41,7 @@ def service(monkeypatch):
             yield db
 
     api.dependency_overrides[get_db] = database
+    monkeypatch.setattr(inbox, "check_mail_domain", Mock())
     monkeypatch.setattr(inbox, "_sends", RateLimiter(8, 3600))
     monkeypatch.setattr(inbox, "_per_inbox", RateLimiter(5, 3600))
     monkeypatch.setattr(settings, "brevo_from_email", "sender@example.com")
@@ -126,7 +130,7 @@ def test_gmail_signup_and_future_password_login(service):
     code = code_from(sender)
     with sessions() as db:
         assert db.query(User).count() == 0
-        assert db.query(GmailVerification).one().code_digest != code
+        assert db.query(InboxVerification).one().code_digest != code
     assert client.post("/api/auth/register", json=registration).status_code == 202
     assert sender.call_count == 1
     wrong = f"{(int(code) + 1) % 1000000:06d}"
@@ -135,7 +139,7 @@ def test_gmail_signup_and_future_password_login(service):
     assert r.status_code == 201 and r.json()["access_token"]
     assert sender.call_count == 2 and "sign-in" in sender.call_args.kwargs["json"]["subject"]
     with sessions() as db:
-        assert db.query(GmailVerification).one().code_digest is None
+        assert db.query(InboxVerification).one().code_digest is None
     login = {"username": claims["email"], "password": "example1"}
     assert client.post("/api/auth/login", data=login).status_code == 200
     assert sender.call_count == 3
@@ -165,7 +169,7 @@ def test_expired_or_exhausted_code(service, expire):
     code = code_from(sender)
     if expire:
         with sessions() as db:
-            db.query(GmailVerification).one().sent_at -= 601
+            db.query(InboxVerification).one().sent_at -= 601
             db.commit()
     else:
         wrong = f"{(int(code) + 1) % 1000000:06d}"
@@ -185,11 +189,115 @@ def test_delivery_failure_blocks_only_unverified_password_user(service):
         assert db.query(User).count() == 1
 
 
-def test_non_gmail_password_no_mail(service):
+@pytest.mark.parametrize("address", ["Person@outlook.com", "tester@yahoo.com", "student@college.edu"])
+def test_all_password_providers_require_inbox_proof(service, address):
+    client, sessions, sender, _ = service
+    body = {"email": address, "password": "example1"}
+    response = client.post("/api/auth/register", json=body)
+    assert response.status_code == 202 and "access_token" not in response.json()
+    assert sender.call_args.kwargs["json"]["to"] == [{"email": address}]
+    inbox.check_mail_domain.assert_called_once_with(address)
+    with sessions() as db:
+        assert db.query(User).count() == db.query(LoginSession).count() == 0
+    code = code_from(sender)
+    done = client.post("/api/auth/register", json={**body, "verification_code": code})
+    assert done.status_code == 201 and done.json()["access_token"]
+    # Re-registering must never overwrite a completed proof or issue a session.
+    assert client.post("/api/auth/register", json=body).json() == response.json()
+    assert client.post("/api/auth/register", json={**body, "verification_code": code}).status_code == 400
+    assert login(client, address, "example1").status_code == 200
+    assert sender.call_count == 1
+    inbox.check_mail_domain.assert_called_once()
+
+
+def test_old_non_gmail_user_requires_code_after_password_only(service):
+    client, sessions, sender, _ = service
+    address = "Student@college.edu"
+    with sessions() as db:
+        db.add(User(email=address, hashed_password=hash_password("first-password"), is_verified=True))
+        db.commit()
+    missing = login(client, "unknown@college.edu")
+    wrong = login(client, address, "wrong-password")
+    assert missing.status_code == wrong.status_code == 401
+    assert missing.json() == wrong.json()
+    sender.assert_not_called()
+    inbox.check_mail_domain.assert_not_called()
+    response = login(client, address)
+    assert response.status_code == 202 and "access_token" not in response.json()
+    form = {"username": address, "password": "first-password", "verification_code": code_from(sender)}
+    with sessions() as db:
+        assert db.query(LoginSession).count() == 0
+    assert client.post("/api/auth/login", data=form).status_code == 200
+    assert login(client, address).status_code == 200
+    assert sender.call_count == 1
+
+
+@pytest.mark.parametrize("address", ["no-address", "a@domain", "a@@example.org", "a..b@example.com"])
+def test_invalid_input_never_sends_or_logs_in(service, address):
     client, _, sender, _ = service
-    body = {"email": "tester@example.com", "password": "example1"}
-    assert client.post("/api/auth/register", json=body).status_code == 201
-    assert client.post("/api/auth/login", data={"username": body["email"], "password": body["password"]}).status_code == 200
+    assert login(client, address).status_code == 400
+    assert client.post("/api/auth/register", json={"email": address, "password": "example1"}).status_code == 422
+    sender.assert_not_called()
+    inbox.check_mail_domain.assert_not_called()
+
+
+def test_domain_without_mail_rejected_before_delivery(service, monkeypatch):
+    client, sessions, sender, _ = service
+    monkeypatch.setattr(inbox, "check_mail_domain", check_mail_domain)
+    monkeypatch.setattr(dns.resolver.Resolver, "resolve", Mock(side_effect=dns.resolver.NXDOMAIN))
+    response = client.post("/api/auth/register", json={"email": "test@absent.example.org", "password": "example1"})
+    assert response.status_code == 400 and "domain" in response.json()["detail"]
+    sender.assert_not_called()
+    with sessions() as db:
+        assert db.query(User).count() == db.query(InboxVerification).count() == 0
+
+
+def test_null_mx_blocks_mail_and_account_creation(service, monkeypatch):
+    client, sessions, sender, _ = service
+    monkeypatch.setattr(inbox, "check_mail_domain", check_mail_domain)
+    # A domain can exist and explicitly decline mail with a null MX record.
+    resolver = Mock(return_value=[Mock(preference=0, exchange=".")])
+    monkeypatch.setattr(dns.resolver.Resolver, "resolve", resolver)
+    response = client.post("/api/auth/register", json={"email": "test@example.org", "password": "example1"})
+    assert response.status_code == 400 and "domain" in response.json()["detail"]
+    sender.assert_not_called()
+    with sessions() as db:
+        assert db.query(User).count() == 0
+
+
+def test_temporary_dns_timeout_still_requires_code(service, monkeypatch):
+    client, sessions, sender, _ = service
+    monkeypatch.setattr(inbox, "check_mail_domain", check_mail_domain)
+    monkeypatch.setattr(dns.resolver.Resolver, "resolve", Mock(side_effect=dns.exception.Timeout))
+    response = client.post("/api/auth/register", json={"email": "test@company.org", "password": "example1"})
+    assert response.status_code == 202 and "access_token" not in response.json()
+    assert sender.call_count == 1
+    with sessions() as db:
+        assert not db.query(User).count()
+
+
+def test_code_cannot_create_another_address(service):
+    client, sessions, sender, _ = service
+    body = {"email": "A@school.edu", "password": "first-password"}
+    assert client.post("/api/auth/register", json=body).status_code == 202
+    code = code_from(sender)
+    for address in ("a@school.edu", "A@other.edu"):
+        attempt = {**body, "email": address, "verification_code": code}
+        assert client.post("/api/auth/register", json=attempt).status_code == 400
+    with sessions() as db:
+        assert not db.query(User).count()
+    assert client.post("/api/auth/register", json={**body, "verification_code": code}).status_code == 201
+
+
+def test_reset_also_proves_non_google_mailbox(service):
+    client, sessions, sender, _ = service
+    with sessions() as db:
+        db.add(User(email="person@example.com", hashed_password=hash_password("old-password")))
+        db.commit()
+    request_reset(client)
+    assert finish_reset(client, code_from(sender)).status_code == 200
+    sender.reset_mock()
+    assert login(client, password="second-password").status_code == 200
     sender.assert_not_called()
 
 
@@ -205,8 +313,12 @@ def bearer(response):
     return {"Authorization": "Bearer " + response.json()["access_token"]}
 
 
-def signup(client, email="person@example.com"):
-    return bearer(client.post("/api/auth/register", json={"email": email, "password": "first-password"}))
+def signup(client, sender, email="person@example.com"):
+    body = {"email": email, "password": "first-password"}
+    assert client.post("/api/auth/register", json=body).status_code == 202
+    result = client.post("/api/auth/register", json={**body, "verification_code": code_from(sender)})
+    sender.reset_mock()
+    return bearer(result)
 
 
 def login(client, email="person@example.com", password="first-password"):
@@ -225,7 +337,7 @@ def finish_reset(client, code, email="person@example.com", password="second-pass
 
 def test_recovery_is_private_and_limited(service):
     client, sessions, sender, _ = service
-    signup(client)
+    signup(client, sender)
     google(client)
     with sessions() as db:
         db.add(User(email="disabled@example.com", hashed_password="unused", is_active=False))
@@ -246,9 +358,9 @@ def test_recovery_is_private_and_limited(service):
 
 def test_reset_is_single_use_and_revokes_all_sessions(service):
     client, sessions, sender, _ = service
-    first = signup(client)
+    first = signup(client, sender)
     second = bearer(login(client))
-    unrelated = signup(client, "elsewhere@example.com")
+    unrelated = signup(client, sender, "elsewhere@example.com")
     request_reset(client)
     code = code_from(sender)
     assert finish_reset(client, code, "elsewhere@example.com").status_code == 400
@@ -271,7 +383,7 @@ def test_reset_is_single_use_and_revokes_all_sessions(service):
 @pytest.mark.parametrize("reason", ["expired", "too many attempts", "delivery failure"])
 def test_invalid_reset_keeps_password_and_sessions(service, reason):
     client, sessions, sender, _ = service
-    current = signup(client)
+    current = signup(client, sender)
     if reason == "delivery failure":
         sender.return_value = httpx.Response(401)
     assert request_reset(client).status_code == 202
@@ -300,10 +412,10 @@ def test_gmail_recovery_proves_mailbox(service):
 
 
 def test_session_controls_preserve_other_accounts_and_close_sockets(service):
-    client, sessions, _, _ = service
-    mine = signup(client)
+    client, sessions, sender, _ = service
+    mine = signup(client, sender)
     second = bearer(login(client))
-    foreign = signup(client, "someone@example.com")
+    foreign = signup(client, sender, "someone@example.com")
     endpoint = "/api/auth/sessions"
     assert client.get(endpoint).status_code == 401
     result = client.get(endpoint, headers=mine)
@@ -360,9 +472,9 @@ def test_session_expiry_and_google_history(service):
 
 
 def test_only_own_successful_legacy_signins_appear_once(service):
-    client, sessions, _, _ = service
-    me = signup(client)
-    other = signup(client, "another@example.com")
+    client, sessions, sender, _ = service
+    me = signup(client, sender)
+    other = signup(client, sender, "another@example.com")
     with sessions() as db:
         uid = db.query(User).filter_by(email="person@example.com").one().id
         db.add(AuditLog(user_id=uid, action="user.login.google", ip="192.0.2.1"))
@@ -377,7 +489,7 @@ def test_only_own_successful_legacy_signins_appear_once(service):
 
 def test_resend_replaces_the_old_code_and_limits_sends(service, monkeypatch):
     client, sessions, sender, _ = service
-    signup(client)
+    signup(client, sender)
     values = iter(range(110000, 110010))
     monkeypatch.setattr(recovery.secrets, "randbelow", lambda _: next(values))
     for _ in range(6):

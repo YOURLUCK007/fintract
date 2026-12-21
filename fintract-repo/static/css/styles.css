@@ -333,7 +333,9 @@ input[type="range"] { width: 100%; accent-color: var(--primary); }
 .auth-switch a { color: var(--primary); font-weight: 600; }
 #authSubmit { margin-top: .3rem; }
 .auth-card.checking-inbox #authForm > :is(.auth-field:not(#inboxCheck),.auth-row),
-.auth-card.checking-inbox .auth-switch { display:none; }
+.auth-card.checking-inbox > .auth-switch { display:none; }
+#emailHint { margin:2px 0 0; font-size:.8rem; }
+#authEmail[aria-invalid=true] { border-color:var(--danger); }
 #authSub { overflow-wrap:anywhere; }
 #inboxCode { text-align:center; font-size:1.5rem; letter-spacing:.36em; font-variant-numeric:tabular-nums; }
 .code-actions { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; }

@@ -34,12 +34,29 @@
   const hideAuth = () => authOverlay.close();
   authOverlay.addEventListener("click", e => { if (e.target === authOverlay) hideAuth(); });
   let resendTimer;
+  const emailInput = $("#authEmail");
+  const emailHint = $("#emailHint");
+  function validateAddress(show) {
+    const value = emailInput.value.trim();
+    const incomplete = !!value && (emailInput.validity.typeMismatch || !/^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$/.test(value));
+    emailInput.setCustomValidity(incomplete ? emailHint.textContent : "");
+    emailHint.hidden = !(show && incomplete);
+    emailInput.setAttribute("aria-invalid", String(!emailHint.hidden));
+  }
+  emailInput.addEventListener("input", () => {
+    validateAddress(!emailHint.hidden);
+    $("#authError").classList.add("hidden");
+  });
+  emailInput.addEventListener("blur", () => validateAddress(true));
+  emailInput.addEventListener("invalid", () => validateAddress(true));
   const codeInput = $("#inboxCode");
   const resend = $("#resendCode");
   function resetCheck() {
     clearInterval(resendTimer);
     $(".auth-card").classList.remove("checking-inbox");
     $("#inboxCheck").hidden = true;
+    $("#hasAccount").hidden = true;
+    validateAddress(false);
     codeInput.disabled = true;
     codeInput.value = "";
     $("#authError").classList.add("hidden");
@@ -50,7 +67,11 @@
     $("#inboxCheck").hidden = false;
     codeInput.disabled = false;
     $("#authTitle").textContent = "Check your inbox";
-    $("#authSub").textContent = "Enter the code sent to " + $("#authEmail").value.trim() + ". It expires in 10 minutes.";
+    $("#hasAccount").hidden = !signupMode;
+    const address = emailInput.value.trim();
+    $("#authSub").textContent = signupMode
+      ? "If " + address + " is new to FinTract, enter the six-digit code we sent there. It expires in 10 minutes."
+      : "Enter the code sent to " + address + " to verify your email. It expires in 10 minutes.";
     const until = Date.now() + wait * 1000;
     const tick = () => {
       const left = Math.ceil((until - Date.now()) / 1000);
@@ -73,13 +94,21 @@
     $("#authError").classList.add("hidden");
     $$(".signup-only").forEach((e) => e.classList.toggle("hidden", !signup));
     $("#authTitle").textContent = signup ? "Create your account" : "Welcome back";
-    $("#authSub").textContent = signup ? "Set up your profile to start tracking your money." : "Log in to your dashboard.";
+    $("#authSub").textContent = signup
+      ? "We’ll email you a six-digit code to verify your address."
+      : "Log in with your registered email and password.";
     $("#authSubmit").textContent = signup ? "Create account" : "Log in";
     $("#authSwitchText").textContent = signup ? "Already have an account?" : "New to FinTract?";
     $("#authSwitch").textContent = signup ? "Log in" : "Create an account";
     $("#authPassword").autocomplete = signup ? "new-password" : "current-password";
   };
   $("#authSwitch").onclick = (e) => { e.preventDefault(); setAuthMode(!signupMode); };
+  $("#codeLogin").onclick = event => {
+    event.preventDefault();
+    setAuthMode(false);
+    $("#authPassword").value = "";
+    $("#authPassword").focus();
+  };
   $("#authClose").onclick = hideAuth;
 
   const authError = (msg) => { const el = $("#authError"); el.textContent = msg; el.classList.remove("hidden"); };
@@ -91,6 +120,8 @@
   resend.onclick = () => submitCredentials(true);
   $("#authForm").onsubmit = (e) => {
     e.preventDefault();
+    validateAddress(true);
+    if (!emailInput.reportValidity()) return;
     submitCredentials(false);
   };
   async function submitCredentials(resending) {
@@ -98,6 +129,7 @@
     if (submit.disabled) return;
     submit.disabled = true;
     $("#changeEmail").disabled = true;
+    emailInput.readOnly = true;
     $("#authError").classList.add("hidden");
     submit.textContent = resending ? "Sending…" : "Please wait…";
     const email = $("#authEmail").value.trim();
@@ -118,11 +150,14 @@
       }
       await launchApp(user);
     } catch (err) {
-      authError(err.message || "Something went wrong");
+      authError(err.message?.startsWith("[")
+        ? "Check your email address and password, then try again."
+        : err.message || "Something went wrong");
       if (!codeInput.disabled) codeInput.select();
     } finally {
       submit.disabled = false;
       $("#changeEmail").disabled = false;
+      emailInput.readOnly = false;
       submit.textContent = !codeInput.disabled ? "Verify and continue" : signupMode ? "Create account" : "Log in";
     }
   }

@@ -11,12 +11,11 @@ from sqlalchemy.orm import Session
 
 from . import mail
 from .auth import hash_password
-from .inbox import _digest, confirm_inbox, is_gmail
-from .models import AuditLog, GmailVerification, LoginSession, PasswordReset, User
+from .inbox import DEMO_EMAIL, _digest, confirm_inbox, is_gmail, mailbox_key
+from .models import AuditLog, InboxVerification, LoginSession, PasswordReset, User
 from .realtime import manager
 from .utils import RateLimiter, write_audit
 
-DEMO_EMAIL = "demo@fintract.app"
 _requests = RateLimiter(12, 3600)
 _by_mailbox = RateLimiter(5, 3600)
 _checks = RateLimiter(30, 3600)
@@ -119,15 +118,13 @@ def reset_credentials(db: Session, payload: ResetPassword, ip: str, tasks: Backg
         raise HTTPException(400, _INVALID)
 
     user.hashed_password = hash_password(payload.new_password)
-    user.is_verified = True
-    user.verification_token = None
-    if is_gmail(user.email):
-        mailbox = _digest("mailbox:" + user.email.lower())
-        proof = db.get(GmailVerification, mailbox, with_for_update=True)
-        if not proof:
-            proof = GmailVerification(mailbox=mailbox, sent_at=now)
-            db.add(proof)
-        confirm_inbox(proof, user)
+    # A successful reset already proved this inbox and supersedes a pending login code.
+    mailbox = mailbox_key(user.email)
+    proof = db.get(InboxVerification, mailbox, with_for_update=True)
+    if not proof:
+        proof = InboxVerification(mailbox=mailbox, sent_at=now)
+        db.add(proof)
+    confirm_inbox(proof, user)
     sessions = db.query(LoginSession).filter_by(user_id=user.id, revoked_at=None).filter(
         LoginSession.expires_at > now)
     ids = [entry.id for entry in sessions.all()]
