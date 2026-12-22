@@ -3,6 +3,7 @@ financial twin, gamification, sustainability, and the risk-profile quiz."""
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from ..ml.aggregate import recorded
 from ..auth import get_current_user
 from ..database import get_db
 from ..ml.montecarlo import run_monte_carlo
@@ -21,7 +22,7 @@ router = APIRouter(prefix="/api/plan", tags=["planner"])
 
 
 def _expenses(db: Session, user: User) -> list[Expense]:
-    return db.query(Expense).filter(Expense.user_id == user.id).all()
+    return recorded(db, user)
 
 
 @router.get("/roundup")

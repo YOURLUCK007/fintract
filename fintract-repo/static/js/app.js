@@ -2,7 +2,7 @@
 (() => {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-  const inr = (n) => "₹" + Math.round(n).toLocaleString("en-IN");
+  const inr = (n) => "₹" + Number(n).toLocaleString("en-IN", {maximumFractionDigits:2});
   const charts = {};
   const state = { user: null, plan: "balanced", risk: 3, filter: "All", ws: null, overview: null };
 
@@ -140,7 +140,7 @@
         ? await API.register({
             email, password, verification_code,
             full_name: $("#authName").value.trim(),
-            monthly_income: +$("#authIncome").value || 95000,
+            monthly_income: Number($("#authIncome").value),
             risk_tolerance: +$("#authRisk").value || 3,
           })
         : await API.login(email, password, verification_code);
@@ -396,12 +396,12 @@
     Scenes.update(d);
     const income = d.income.at(-1) || 0;
     const spent = d.spending.at(-1) || 0;
-    const left = income - spent;
-    $("#balanceTitle").textContent = left < 0 ? "Over monthly income" : "Income left";
+    const left = Number((income - spent).toFixed(2));
+    $("#balanceTitle").textContent = !income ? "Spent in 30 days" : left < 0 ? "Over monthly income" : "Income left";
     $("#incomeLeft").textContent = inr(Math.abs(left));
     $("#studioIncome").textContent = inr(income);
     $("#studioOut").textContent = inr(spent);
-    $("#savedPct").textContent = !income ? "No income set" : Math.round(Math.abs(left / income) * 100) + (left < 0 ? "% above income" : "% of income left");
+    $("#savedPct").textContent = !income ? "No income set" : Math.abs(d.health.savings_rate) + (left < 0 ? "% above income" : "% of income left");
     $("#savedPct").classList.toggle("over",left < 0);
 
     // health
@@ -505,27 +505,63 @@
   }
 
   let transactions = [];
-  $("#searchTx").addEventListener("input", drawTx);
-  async function renderTx() {
-    const filter = state.filter;
-    const data = await API.expenses(filter);
-    if (filter !== state.filter) return;
-    transactions = data;
+  let editId = null, requestNumber = 0, searchTimer;
+  $("#editIncome").onclick = async () => {
+    const input = prompt("Monthly income in INR", state.overview.income.at(-1));
+    if (input === null) return;
+    if (!/^\d+(\.\d{1,2})?$/.test(input.trim()) || !Number.isFinite(+input)) return toast("Enter a non-negative income");
+    try {
+      await API.updateMe({monthly_income: Number(input)});
+      await loadOverview();
+    } catch (err) { toast(escapeHTML(err.message)); }
+  };
+  $("#searchTx").addEventListener("input", () => {
+    requestNumber++;
+    $("#moreTx").hidden = true;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => renderTx().catch(err => toast(escapeHTML(err.message))), 220);
+  });
+  $("#moreTx").onclick = () => renderTx(true).catch(err => toast(escapeHTML(err.message)));
+  async function renderTx(append = false) {
+    const seq = ++requestNumber;
+    const data = await API.expenses(state.filter, $("#searchTx").value.trim(), append ? transactions.length : 0, 51);
+    if (seq !== requestNumber) return;
+    transactions = (append ? transactions : []).concat(data.slice(0, 50));
+    $("#moreTx").hidden = data.length <= 50;
     drawTx();
-    drawRecent(filter === "All" ? data : await API.expenses("All"));
+    if (!append) drawRecent(await API.expenses("All", "", 0, 5));
   }
+  function resetExpense() {
+    editId = null;
+    $("#addForm").reset();
+    $("#cancelEdit").hidden = true;
+    $("#addForm button[type=submit]").textContent = "Add";
+    $("#nlpHint").textContent = "";
+  }
+  $("#cancelEdit").onclick = resetExpense;
   function drawTx() {
-    const query = $("#searchTx").value.trim().toLowerCase();
-    const rows = transactions.filter(t =>
-      [t.spent_on, t.category, t.description, t.amount].some(v => String(v).toLowerCase().includes(query))
-    );
+    const query = $("#searchTx").value.trim();
+    const rows = transactions;
     $("#txBody").innerHTML = rows.length ? rows.map((t) => {
       const flags = [t.is_anomaly ? `<span title="Unusual amount" aria-label="Unusual amount">${glyph("triangle-alert")}</span>` : "",
         t.is_duplicate ? `<span title="Possible duplicate" aria-label="Possible duplicate">${glyph("copy")}</span>` : ""].join(" ");
-      return `<tr><td>${t.spent_on}</td><td>${escapeHTML(t.description)} ${flags}</td><td><span class="cat-tag">${escapeHTML(t.category)}</span></td><td class="r">${inr(t.amount)}</td><td class="r"><button class="tx-del" data-id="${t.id}" title="Delete" aria-label="Delete">${glyph("trash-2")}</button></td></tr>`;
+      return `<tr><td>${t.spent_on}</td><td>${escapeHTML(t.description)} ${flags}</td><td><span class="cat-tag">${escapeHTML(t.category)}</span></td><td class="r">${inr(t.amount)}</td><td class="r"><button type="button" class="btn tx-edit" data-id="${t.id}">Edit</button> <button class="tx-del" data-id="${t.id}" title="Delete" aria-label="Delete">${glyph("trash-2")}</button></td></tr>`;
     }).join("") : `<tr><td colspan="5" class="empty">${query ? "No transactions match your search." : "No transactions in this category."}</td></tr>`;
+    $$("#txBody .tx-edit").forEach(b => b.onclick = () => {
+      const t = transactions.find(row => row.id === +b.dataset.id);
+      editId = t.id;
+      $("#exDesc").value = t.description;
+      $("#exAmt").value = t.amount;
+      $("#exCat").value = t.category;
+      $("#exDate").value = t.spent_on;
+      $("#cancelEdit").hidden = false;
+      $("#addForm button[type=submit]").textContent = "Save changes";
+      $("#nlpHint").textContent = "Editing transaction";
+      $("#exDesc").focus();
+    });
     $$("#txBody .tx-del").forEach((b) => b.onclick = async () => {
       await API.deleteExpense(+b.dataset.id);
+      if (editId === +b.dataset.id) resetExpense();
       await Promise.all([renderTx(), renderAnomalies(), loadOverview(), syncBadges()]);
       toast("Transaction deleted");
     });
@@ -550,9 +586,12 @@
       const amount = +$("#exAmt").value;
       const catSel = $("#exCat").value;
       try {
-        const created = await API.addExpense({ description, amount, category: catSel === "auto" ? null : catSel });
-        toast(`Added <strong>${inr(amount)}</strong> → <strong>${created.category}</strong>`);
-        e.target.reset(); $("#nlpHint").textContent = "";
+        const body = {description, amount, category: catSel === "auto" ? null : catSel,
+          spent_on: $("#exDate").value || null};
+        if (editId) await API.editExpense(editId, body);
+        else await API.addExpense(body);
+        toast(editId ? "Changes saved" : "Expense added");
+        resetExpense();
         await Promise.all([renderTx(), renderAnomalies(), loadOverview(), syncBadges()]);
       } catch (err) { toast(`${err.message}`); }
       finally { submit.disabled = false; }
@@ -991,14 +1030,14 @@
         e.preventDefault();
         try {
           await API.addAsset({ name: $("#assetName").value.trim(), kind: $("#assetKind").value, value: +$("#assetValue").value });
-          e.target.reset(); await Promise.all([loadNetworth(),syncBadges()]); toast("Asset added");
+          e.target.reset(); await Promise.all([loadNetworth(),loadOverview(),syncBadges()]); toast("Asset added");
         } catch (err) { toast(`${err.message}`); }
       };
       $("#liabForm").onsubmit = async (e) => {
         e.preventDefault();
         try {
           await API.addLiability({ name: $("#liabName").value.trim(), balance: +$("#liabBalance").value, monthly_payment: +$("#liabPay").value || 0 });
-          e.target.reset(); await Promise.all([loadNetworth(),syncBadges()]); toast("Liability added");
+          e.target.reset(); await Promise.all([loadNetworth(),loadOverview(),syncBadges()]); toast("Liability added");
         } catch (err) { toast(`${err.message}`); }
       };
     }
@@ -1010,11 +1049,11 @@
       { label: "In 5 years", value: inr(d.projection[d.projection.length - 1].net_worth), note: "projected", dir: "up" },
     ].map((k) => `<div class="kpi"><div class="k-label">${k.label}</div><div class="k-val">${k.value}</div><div class="k-delta ${k.dir}">${k.note}</div></div>`).join("");
 
-    $("#assetList").innerHTML = d.assets.map((a) => `<li><span>${escapeHTML(a.name)} <em class="muted">(${a.kind})</em></span><span>${inr(a.value)} <button class="tx-del" data-t="a" data-id="${a.id}" aria-label="Delete">${glyph("trash-2")}</button></span></li>`).join("") || `<li class="empty">No assets yet.</li>`;
-    $("#liabList").innerHTML = d.liabilities.map((l) => `<li><span>${escapeHTML(l.name)} <em class="muted">(${l.kind})</em></span><span>${inr(l.balance)} <button class="tx-del" data-t="l" data-id="${l.id}" aria-label="Delete">${glyph("trash-2")}</button></span></li>`).join("") || `<li class="empty">No liabilities — debt free! </li>`;
+    $("#assetList").innerHTML = d.assets.map((a) => `<li><span>${escapeHTML(a.name)} <em class="muted">(${a.kind})</em></span><span>${inr(a.value)} <button type="button" class="btn tx-edit" data-id="${t.id}">Edit</button> <button class="tx-del" data-t="a" data-id="${a.id}" aria-label="Delete">${glyph("trash-2")}</button></span></li>`).join("") || `<li class="empty">No assets yet.</li>`;
+    $("#liabList").innerHTML = d.liabilities.map((l) => `<li><span>${escapeHTML(l.name)} <em class="muted">(${l.kind})</em></span><span>${inr(l.balance)} <button type="button" class="btn tx-edit" data-id="${t.id}">Edit</button> <button class="tx-del" data-t="l" data-id="${l.id}" aria-label="Delete">${glyph("trash-2")}</button></span></li>`).join("") || `<li class="empty">No liabilities — debt free! </li>`;
     $$("#assetList .tx-del, #liabList .tx-del").forEach((b) => b.onclick = async () => {
       if (b.dataset.t === "a") await API.deleteAsset(+b.dataset.id); else await API.deleteLiability(+b.dataset.id);
-      await Promise.all([loadNetworth(),syncBadges()]);
+      await Promise.all([loadNetworth(),loadOverview(),syncBadges()]);
     });
 
     destroy("networth");
@@ -1054,14 +1093,14 @@
     $("#reportPreview").innerHTML = `
       <div class="rep-grid">
         <div class="rep-stat"><span>Monthly income</span><strong>${inr(r.monthly_income)}</strong></div>
-        <div class="rep-stat"><span>Monthly spend</span><strong>${inr(r.monthly_spend)}</strong></div>
-        <div class="rep-stat"><span>Monthly savings</span><strong>${inr(r.monthly_savings)}</strong></div>
-        <div class="rep-stat"><span>Savings rate</span><strong>${r.savings_rate}%</strong></div>
+        <div class="rep-stat"><span>Spend (30 days)</span><strong>${inr(r.monthly_spend)}</strong></div>
+        <div class="rep-stat"><span>Savings (30 days)</span><strong>${inr(r.monthly_savings)}</strong></div>
+        <div class="rep-stat"><span>Savings rate (30 days)</span><strong>${r.savings_rate == null ? "N/A" : r.savings_rate + "%"}</strong></div>
         <div class="rep-stat"><span>Health score</span><strong>${r.health_score}/100</strong></div>
         <div class="rep-stat"><span>Subscriptions</span><strong>${r.subscriptions.count} · ${inr(r.subscriptions.total_monthly)}/mo</strong></div>
       </div>
-      <h4 style="margin:14px 0 6px">Top categories</h4>
-      <ul class="rep-list">${r.categories.slice(0, 6).map((c) => `<li><span>${c.category}</span><strong>${inr(c.monthly)}/mo</strong></li>`).join("")}</ul>
+      <h4 style="margin:14px 0 6px">Top categories (30 days)</h4>
+      <ul class="rep-list">${r.categories.slice(0, 6).map((c) => `<li><span>${c.category}</span><strong>${inr(c.monthly)}</strong></li>`).join("")}</ul>
       <h4 style="margin:14px 0 6px">Recommendations</h4>
       <ul class="rep-list">${r.recommendations.map((x) => `<li><span>${x.title}</span><strong>${inr(x.save)}/mo</strong></li>`).join("")}</ul>`;
   }

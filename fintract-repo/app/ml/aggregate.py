@@ -20,20 +20,20 @@ def rolling_windows(expenses: list[Expense], months: int = 6) -> list[tuple[str,
     for e in expenses:
         days_ago = (today - e.spent_on).days
         if days_ago < 0:
-            days_ago = 0
+            continue
         idx = days_ago // WINDOW_DAYS
         if 0 <= idx < months:
             buckets[months - 1 - idx] += e.amount
     labels = []
     for i in range(months):
         end = today - timedelta(days=WINDOW_DAYS * (months - 1 - i))
-        labels.append(end.strftime("%b"))
+        labels.append(end.strftime("%d %b"))
     return list(zip(labels, [round(b, 2) for b in buckets]))
 
 
 def last_30_days(expenses: list[Expense]) -> list[Expense]:
     cutoff = date.today() - timedelta(days=WINDOW_DAYS)
-    return [e for e in expenses if e.spent_on > cutoff]
+    return [e for e in expenses if cutoff < e.spent_on <= date.today()]
 
 
 def category_totals(expenses: list[Expense]) -> dict[str, float]:
@@ -41,3 +41,14 @@ def category_totals(expenses: list[Expense]) -> dict[str, float]:
     for e in expenses:
         agg[e.category] += e.amount
     return agg
+
+
+def recorded(db, user):
+    return db.query(Expense).filter(Expense.user_id == user.id, Expense.spent_on <= date.today()).all()
+
+
+def summary(income, expenses):
+    recent = last_30_days(expenses)
+    spend = round(sum(e.amount for e in recent), 2)
+    left = round(income - spend, 2)
+    return recent, spend, left, round(100 * left / income) if income else None

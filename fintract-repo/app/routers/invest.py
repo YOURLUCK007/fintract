@@ -4,6 +4,7 @@ from collections import defaultdict
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from ..ml.aggregate import recorded
 from ..auth import get_current_user
 from ..database import get_db
 from ..ml.invest import allocation, growth_simulation, suitability_score
@@ -26,7 +27,7 @@ def advice(
     db: Session = Depends(get_db),
     current: User = Depends(get_current_user),
 ):
-    expenses = db.query(Expense).filter(Expense.user_id == current.id).all()
+    expenses = recorded(db, current)
     r = risk or current.risk_tolerance
     investable = _investable_monthly(current, expenses)
     savings_rate = (investable / current.monthly_income * 100) if current.monthly_income else 0.0

@@ -95,7 +95,9 @@
     // data
     overview: () => request("/api/analytics/overview"),
     anomalies: () => request("/api/analytics/anomalies"),
-    expenses: (category) => request(`/api/expenses${category && category !== "All" ? `?category=${encodeURIComponent(category)}` : ""}`),
+    expenses: (category, search = "", offset = 0, limit = 200) =>
+      request("/api/expenses?" + new URLSearchParams({category: category || "All", search, offset, limit})),
+    editExpense: (id, body) => request("/api/expenses/" + id, {method: "PUT", body}),
     addExpense: (payload) => request("/api/expenses", { method: "POST", body: payload }),
     deleteExpense: (id) => request(`/api/expenses/${id}`, { method: "DELETE" }),
     categorize: (description) => request("/api/expenses/categorize", { method: "POST", body: { description } }),

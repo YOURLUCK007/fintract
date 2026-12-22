@@ -5,7 +5,7 @@ from datetime import date, datetime
 
 from openpyxl import load_workbook
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from sqlalchemy import desc
+from sqlalchemy import desc, cast, String, or_
 from sqlalchemy.orm import Session
 
 from ..auth import get_current_user
@@ -21,7 +21,7 @@ router = APIRouter(prefix="/api/expenses", tags=["expenses"])
 
 def _refresh_flags(db: Session, user_id: int) -> None:
     """Recompute anomaly/duplicate flags across the user's expenses."""
-    expenses = db.query(Expense).filter(Expense.user_id == user_id).all()
+    expenses = db.query(Expense).filter(Expense.user_id == user_id, Expense.spent_on <= date.today()).all()
     anomalies = detect_anomalies(expenses)
     dups = detect_duplicates(expenses)
     for e in expenses:
@@ -34,13 +34,49 @@ def _refresh_flags(db: Session, user_id: int) -> None:
 def list_expenses(
     category: str | None = None,
     limit: int = 200,
+    offset: int = 0,
+    search: str = "",
     db: Session = Depends(get_db),
     current: User = Depends(get_current_user),
 ):
     q = db.query(Expense).filter(Expense.user_id == current.id)
     if category and category != "All":
         q = q.filter(Expense.category == category)
-    return q.order_by(desc(Expense.spent_on), desc(Expense.id)).limit(limit).all()
+    if search.strip():
+        fields = (Expense.description, Expense.category, Expense.amount, Expense.spent_on)
+        q = q.filter(or_(*(cast(c, String).icontains(search.strip(), autoescape=True) for c in fields)))
+    return q.order_by(desc(Expense.spent_on), desc(Expense.id)).offset(max(0, offset)).limit(max(1, min(limit, 200))).all()
+
+
+def _values(payload, prefix=""):
+    if not payload.description.strip():
+        raise HTTPException(422, prefix + "Enter a description")
+    if payload.spent_on and payload.spent_on > date.today():
+        raise HTTPException(422, prefix + "Future expense dates are not allowed")
+    category = payload.category
+    if not category or category == "auto":
+        category, _conf = categorize(payload.description)
+    elif category not in CATEGORIES:
+        raise HTTPException(status_code=400, detail=prefix + "Unknown category")
+
+    return dict(description=payload.description.strip(), amount=payload.amount,
+                category=category, spent_on=payload.spent_on or date.today())
+
+
+@router.put("/{expense_id}", response_model=ExpenseOut)
+def edit_expense(expense_id: int, payload: ExpenseCreate, db: Session = Depends(get_db),
+                 current: User = Depends(get_current_user)):
+    exp = db.query(Expense).filter_by(id=expense_id, user_id=current.id).first()
+    if not exp:
+        raise HTTPException(404, "Expense not found")
+    if payload.spent_on is None:
+        payload.spent_on = exp.spent_on
+    for key, value in _values(payload).items():
+        setattr(exp, key, value)
+    db.flush()
+    _refresh_flags(db, current.id)
+    db.refresh(exp)
+    return exp
 
 
 @router.post("", response_model=ExpenseOut, status_code=201)
@@ -49,19 +85,8 @@ async def create_expense(
     db: Session = Depends(get_db),
     current: User = Depends(get_current_user),
 ):
-    category = payload.category
-    if not category or category == "auto":
-        category, _conf = categorize(payload.description)
-    elif category not in CATEGORIES:
-        raise HTTPException(status_code=400, detail=f"Unknown category '{category}'")
-
-    exp = Expense(
-        user_id=current.id,
-        description=payload.description,
-        amount=payload.amount,
-        category=category,
-        spent_on=payload.spent_on or date.today(),
-    )
+    exp = Expense(user_id=current.id, **_values(payload))
+    category = exp.category
     db.add(exp)
     db.commit()
     db.refresh(exp)
@@ -139,36 +164,35 @@ def import_file(
         raw_rows = list(csv.DictReader(io.StringIO(content)))
 
     created: list[Expense] = []
-    for row in raw_rows:
-        row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
-        desc = row.get("description") or row.get("desc")
-        amt_raw = row.get("amount") or row.get("amt")
-        if not desc or not amt_raw:
+    for line, raw_row in enumerate(raw_rows, 2):
+        prefix = f"Row {line}: "
+        if None in raw_row:
+            raise HTTPException(422, prefix + "Unexpected extra columns")
+        row = {k.strip().lower(): (v or "").strip() for k, v in raw_row.items()}
+        if not any(row.values()):
             continue
-        try:
-            amount = float(amt_raw.replace(",", "").replace("₹", ""))
-        except ValueError:
-            continue
-        category = row.get("category")
-        if not category or category not in CATEGORIES:
-            category, _ = categorize(desc)
-        spent_on = date.today()
-        if row.get("date"):
-            row["date"] = row["date"].split(" ")[0]  # strip Excel datetime time part
-            for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y"):
+        spent = date.today()
+        if "date" in row or "spent_on" in row:
+            value = row.get("date", row.get("spent_on"))
+            for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d %H:%M:%S"):
                 try:
-                    spent_on = datetime.strptime(row["date"], fmt).date()
+                    spent = datetime.strptime(value, fmt).date()
                     break
                 except ValueError:
                     continue
-        exp = Expense(user_id=current.id, description=desc, amount=amount, category=category, spent_on=spent_on)
-        db.add(exp)
-        created.append(exp)
+            else:
+                raise HTTPException(422, prefix + "Invalid date. Use YYYY-MM-DD or DD/MM/YYYY")
+        try:
+            amount = (row.get("amount") or row.get("amt") or "").replace(",", "").replace("\u20b9", "")
+            payload = ExpenseCreate(description=row.get("description") or row.get("desc") or "",
+                                    amount=amount, spent_on=spent, category=row.get("category"))
+        except ValueError:
+            raise HTTPException(422, prefix + "Check description and positive amount")
+        created.append(Expense(user_id=current.id, **_values(payload, prefix)))
 
     if not created:
-        raise HTTPException(status_code=400, detail="No valid rows found in file")
-    db.commit()
+        raise HTTPException(400, "No rows found in file")
+    db.add_all(created)
+    db.flush()
     _refresh_flags(db, current.id)
-    for e in created:
-        db.refresh(e)
     return created

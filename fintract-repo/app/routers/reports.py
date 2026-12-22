@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
+from ..ml.aggregate import recorded, summary
 from ..auth import get_current_user
 from ..database import get_db
 from ..ml.health_score import compute_health
@@ -18,33 +19,33 @@ router = APIRouter(prefix="/api/reports", tags=["reports"])
 
 
 def _build_report(db: Session, current: User) -> dict:
-    expenses = db.query(Expense).filter(Expense.user_id == current.id).all()
+    expenses = recorded(db, current)
     goals = db.query(Goal).filter(Goal.user_id == current.id).all()
 
-    months = max(len({f"{e.spent_on.year}-{e.spent_on.month:02d}" for e in expenses}), 1)
+    recent, monthly_spend, monthly_savings, rate = summary(current.monthly_income, expenses)
     totals: dict[str, float] = defaultdict(float)
+    lifetime = defaultdict(float)
     for e in expenses:
+        lifetime[e.category] += e.amount
+    for e in recent:
         totals[e.category] += e.amount
-    total_spend = sum(totals.values())
-    monthly_spend = total_spend / months
-    monthly_savings = max(current.monthly_income - monthly_spend, 0)
 
-    health = compute_health(current.monthly_income, expenses, goals)
+    health = compute_health(current.monthly_income, expenses, goals, current.liabilities)
     subs = sub_summary(expenses)
     recs = recommendations(expenses)
 
     categories = [
-        {"category": k, "monthly": round(v / months), "total": round(v)}
+        {"category": k, "monthly": round(v, 2), "total": round(lifetime[k], 2)}
         for k, v in sorted(totals.items(), key=lambda kv: kv[1], reverse=True)
     ]
 
     return {
         "generated_on": date.today().isoformat(),
         "user": current.full_name or current.email,
-        "monthly_income": round(current.monthly_income),
-        "monthly_spend": round(monthly_spend),
-        "monthly_savings": round(monthly_savings),
-        "savings_rate": round(monthly_savings / current.monthly_income * 100) if current.monthly_income else 0,
+        "monthly_income": round(current.monthly_income, 2),
+        "monthly_spend": monthly_spend,
+        "monthly_savings": monthly_savings,
+        "savings_rate": rate,
         "health_score": health["score"],
         "categories": categories,
         "subscriptions": subs,
@@ -71,9 +72,9 @@ def _excel_bytes(rep: dict) -> bytes:
         ("Generated on", rep["generated_on"]),
         ("Account", rep["user"]),
         ("Monthly income", rep["monthly_income"]),
-        ("Monthly spend", rep["monthly_spend"]),
-        ("Monthly savings", rep["monthly_savings"]),
-        ("Savings rate (%)", rep["savings_rate"]),
+        ("Spend (30 days)", rep["monthly_spend"]),
+        ("Savings (30 days)", rep["monthly_savings"]),
+        ("Savings rate (%)", rep["savings_rate"] if rep["savings_rate"] is not None else "N/A"),
         ("Health score", rep["health_score"]),
     ]
     for i, (k, v) in enumerate(rows, start=3):
@@ -82,7 +83,7 @@ def _excel_bytes(rep: dict) -> bytes:
         ws[f"B{i}"] = v
 
     cat = wb.create_sheet("Categories")
-    cat.append(["Category", "Monthly (INR)", "Total (INR)"])
+    cat.append(["Category", "30 days (INR)", "All time (INR)"])
     for c in cat[1]:
         c.font = bold
     for row in rep["categories"]:
@@ -136,9 +137,9 @@ def _pdf_bytes(rep: dict) -> bytes:
 
     summary = [
         ["Monthly income", f"Rs {rep['monthly_income']:,}"],
-        ["Monthly spend", f"Rs {rep['monthly_spend']:,}"],
-        ["Monthly savings", f"Rs {rep['monthly_savings']:,}"],
-        ["Savings rate", f"{rep['savings_rate']}%"],
+        ["Spend (30 days)", f"Rs {rep['monthly_spend']:,}"],
+        ["Savings (30 days)", f"Rs {rep['monthly_savings']:,}"],
+        ["Savings rate", f"{rep['savings_rate']}%" if rep["savings_rate"] is not None else "N/A"],
         ["Financial health score", f"{rep['health_score']}/100"],
     ]
     t = Table(summary, colWidths=[70 * mm, 90 * mm])
@@ -152,7 +153,7 @@ def _pdf_bytes(rep: dict) -> bytes:
     story.append(Spacer(1, 6 * mm))
 
     story.append(Paragraph("Spending by category", styles["Heading2"]))
-    cat_data = [["Category", "Monthly (Rs)", "Total (Rs)"]] + [
+    cat_data = [["Category", "30 days (Rs)", "All time (Rs)"]] + [
         [c["category"], f"{c['monthly']:,}", f"{c['total']:,}"] for c in rep["categories"]
     ]
     ct = Table(cat_data, colWidths=[60 * mm, 50 * mm, 50 * mm])
@@ -171,7 +172,7 @@ def _pdf_bytes(rep: dict) -> bytes:
         story.append(Paragraph(
             f"Subscriptions detected: {rep['subscriptions']['count']} "
             f"(Rs {rep['subscriptions']['total_monthly']:,}/mo)", styles["Heading2"]))
-        sub_data = [["Name", "Cadence", "Monthly (Rs)"]] + [
+        sub_data = [["Name", "Cadence", "30 days (Rs)"]] + [
             [s["name"], s["cadence"], f"{s['monthly_cost']:,}"] for s in subs[:10]
         ]
         st = Table(sub_data, colWidths=[90 * mm, 35 * mm, 35 * mm])

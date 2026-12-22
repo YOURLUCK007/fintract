@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ..models import Expense, Goal
-from .aggregate import rolling_windows
+from .aggregate import summary
 
 WEIGHTS = {
     "Savings ratio": 0.25,
@@ -14,14 +14,13 @@ WEIGHTS = {
 }
 
 
-def _avg_monthly_spend(expenses: list[Expense]) -> float:
-    values = [v for _label, v in rolling_windows(expenses, months=6) if v > 0]
-    return sum(values) / max(len(values), 1) if values else 0.0
-
-
-def compute_health(monthly_income: float, expenses: list[Expense], goals: list[Goal]) -> dict:
-    avg_spend = _avg_monthly_spend(expenses)
-    savings_rate = max((monthly_income - avg_spend) / monthly_income, 0.0) if monthly_income else 0.0
+def compute_health(monthly_income, expenses, goals, liabilities=()) -> dict:
+    expenses, _, _, rate = summary(monthly_income, expenses)
+    savings_rate = max(rate or 0, 0) / 100
+    # Illustrative score: balance relative to annual income plus monthly EMI burden.
+    active = [loan for loan in liabilities if loan.balance > 0]
+    burden = sum(loan.balance / 12 + loan.monthly_payment for loan in active)
+    debt_score = 100 / (1 + burden / monthly_income) if monthly_income else (0 if active else 100)
 
     invest_total = sum(e.amount for e in expenses if e.category == "Investments")
     total_spend = sum(e.amount for e in expenses) or 1.0
@@ -38,7 +37,7 @@ def compute_health(monthly_income: float, expenses: list[Expense], goals: list[G
         "Spending discipline": min(discipline, 1.0) * 100,
         "Investment habits": min(invest_ratio / 0.15, 1.0) * 100,
         "Emergency fund": min(emergency_pct, 1.0) * 100,
-        "Debt levels": 82.0,  # no debt module in demo; assume healthy baseline
+        "Debt levels": debt_score,
         "Budget adherence": min(discipline * 0.9 + 0.2, 1.0) * 100,
     }
     score = sum(breakdown[k] * WEIGHTS[k] for k in WEIGHTS)
@@ -52,5 +51,5 @@ def compute_health(monthly_income: float, expenses: list[Expense], goals: list[G
         "score": round(score),
         "breakdown": [{"label": k, "pct": round(v)} for k, v in breakdown.items()],
         "tips": tips,
-        "savings_rate": round(savings_rate * 100, 1),
+        "savings_rate": rate,
     }

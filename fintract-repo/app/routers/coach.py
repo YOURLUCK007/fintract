@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from ..ml.aggregate import recorded
 from ..auth import get_current_user
 from ..database import get_db
 from ..ml.coach import build_coach
@@ -12,7 +13,7 @@ router = APIRouter(prefix="/api/coach", tags=["coach"])
 
 @router.get("")
 def coach(db: Session = Depends(get_db), current: User = Depends(get_current_user)):
-    expenses = db.query(Expense).filter(Expense.user_id == current.id).all()
+    expenses = recorded(db, current)
     goals = db.query(Goal).filter(Goal.user_id == current.id).all()
     assets = db.query(Asset).filter(Asset.user_id == current.id).all()
     return build_coach(current, expenses, goals, assets)

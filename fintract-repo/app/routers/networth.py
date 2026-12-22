@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from ..ml.aggregate import recorded
 from ..auth import get_current_user
 from ..database import get_db
 from ..models import Asset, Expense, Liability, User
@@ -18,7 +19,7 @@ def _summary(db: Session, current: User) -> dict:
     net_worth = total_assets - total_liab
 
     # Estimate monthly net savings to project net-worth growth.
-    expenses = db.query(Expense).filter(Expense.user_id == current.id).all()
+    expenses = recorded(db, current)
     months = max(len({f"{e.spent_on.year}-{e.spent_on.month:02d}" for e in expenses}), 1)
     monthly_spend = sum(e.amount for e in expenses) / months
     monthly_debt_pay = sum(l.monthly_payment for l in liabs)

@@ -116,7 +116,7 @@
         <div class="auth-row signup-only hidden">
           <div class="auth-field">
             <label for="authIncome">Monthly income (₹)</label>
-            <input type="number" id="authIncome" value="95000" min="0" />
+            <input type="number" id="authIncome" placeholder="0" step="0.01" min="0" />
           </div>
           <div class="auth-field">
             <label for="authRisk">Risk tolerance</label>
@@ -275,7 +275,7 @@
         <div class="summary-grid" id="kpiRow">
           <section class="studio-balance">
             <div>
-              <h3 id="balanceTitle">Income left</h3>
+              <h3 id="balanceTitle">Income left</h3><button class="btn" id="editIncome" type="button">Edit income</button>
               <div id="incomeLeft" class="big-number" aria-live="polite">–</div>
               <span class="savings-pill" id="savedPct"></span>
             </div>
@@ -302,8 +302,8 @@
         </section>
         <div class="grid-2">
           <div class="card">
-            <div class="card-head"><h3>Income and spending</h3><span class="muted">Last 6 months</span></div>
-            <div class="income-chart"><canvas id="chartIncomeSpend" role="img" aria-label="Income and spending over the past six months"></canvas></div>
+            <div class="card-head"><h3>Income and spending</h3><span class="muted">Six 30-day periods</span></div>
+            <div class="income-chart"><canvas id="chartIncomeSpend" role="img" aria-label="Income and spending over the last six 30-day periods"></canvas></div>
           </div>
           <div class="card health-card">
             <div class="card-head"><h3>Financial health</h3></div>
@@ -390,14 +390,16 @@
             <div class="card-head"><h3>Add expense</h3><span class="muted">Automatic categorization</span></div>
             <form class="add-form" id="addForm">
               <input type="text" aria-label="Expense description" id="exDesc" placeholder="e.g. Swiggy dinner order" required />
-              <input type="number" aria-label="Amount ₹" id="exAmt" placeholder="Amount ₹" min="1" required />
+              <input type="number" aria-label="Amount ₹" id="exAmt" placeholder="Amount ₹" min="0.01" step="0.01" required />
               <select aria-label="Expense category" id="exCat">
                 <option value="auto">Auto-detect</option>
                 <option>Food</option><option>Travel</option><option>Shopping</option>
                 <option>Bills</option><option>Healthcare</option><option>Entertainment</option>
                 <option>Education</option><option>Investments</option><option>Others</option>
               </select>
+              <input type="date" id="exDate" aria-label="Expense date" />
               <button class="btn btn-primary" type="submit">Add</button>
+              <button type="button" class="btn" id="cancelEdit" hidden>Cancel</button>
             </form>
             <p class="hint" id="nlpHint"></p>
             <div class="import-row">
@@ -427,6 +429,7 @@
               <tbody id="txBody"></tbody>
             </table>
           </div>
+          <button type="button" class="btn" id="moreTx" hidden>Load more transactions</button>
         </div>
       </section>
 
@@ -744,11 +747,11 @@
   <div role="status" aria-live="polite" class="toast-wrap" id="toastWrap"></div>
 
   <script src="vendor/chart.umd.js"></script>
-  <script src="js/api.js?v=2"></script>
+  <script src="js/api.js?v=4"></script>
   <script src="vendor/three.min.js"></script>
   <script src="js/experience.js"></script>
   <script src="js/finance-scenes.js"></script>
   <script src="js/security.js?v=3"></script>
-  <script src="js/app.js?v=3"></script>
+  <script src="js/app.js?v=4"></script>
 </body>
 </html>

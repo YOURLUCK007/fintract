@@ -35,7 +35,7 @@ class User(Base):
     verification_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
 
     # Financial profile used by the ML/advisor layer
-    monthly_income: Mapped[float] = mapped_column(Float, default=95000.0)
+    monthly_income: Mapped[float] = mapped_column(Float, default=0.0)
     risk_tolerance: Mapped[int] = mapped_column(Integer, default=3)  # 1..5
     currency: Mapped[str] = mapped_column(String(8), default="INR")
     # Stripe subscription (optional premium tier)

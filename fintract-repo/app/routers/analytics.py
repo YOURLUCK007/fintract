@@ -5,9 +5,10 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from ..ml.aggregate import recorded
 from ..auth import get_current_user
 from ..database import get_db
-from ..ml.aggregate import last_30_days, rolling_windows
+from ..ml.aggregate import summary, rolling_windows
 from ..ml.anomaly import anomaly_summary
 from ..ml.health_score import compute_health
 from ..models import Expense, Goal, User
@@ -23,7 +24,7 @@ CATEGORY_COLORS = {
 
 @router.get("/overview")
 def overview(db: Session = Depends(get_db), current: User = Depends(get_current_user)):
-    expenses = db.query(Expense).filter(Expense.user_id == current.id).all()
+    expenses = recorded(db, current)
     goals = db.query(Goal).filter(Goal.user_id == current.id).all()
 
     # Rolling 30-day windows (stable regardless of the current calendar day).
@@ -32,15 +33,9 @@ def overview(db: Session = Depends(get_db), current: User = Depends(get_current_
     spending = [total for _, total in windows]
     income = [round(current.monthly_income, 2)] * len(windows)
 
-    this_month_spend = spending[-1] if spending else 0.0
-    non_zero = [v for v in spending if v > 0]
-    avg_spend = (sum(non_zero) / len(non_zero)) if non_zero else 0.0
-    ref_spend = this_month_spend or avg_spend
-    monthly_savings = max(current.monthly_income - ref_spend, 0.0)
-    savings_rate = (monthly_savings / current.monthly_income * 100) if current.monthly_income else 0.0
-
-    # Category breakdown over the last 30 days (fallback to all-time if empty).
-    recent = last_30_days(expenses) or expenses
+    recent, this_month_spend, monthly_savings, savings_rate = summary(current.monthly_income, expenses)
+    avg_spend = sum(spending) / len(spending)
+    rate_label = f"{savings_rate}%" if savings_rate is not None else "N/A"
     cat_totals: dict[str, float] = defaultdict(float)
     for e in recent:
         cat_totals[e.category] += e.amount
@@ -50,8 +45,8 @@ def overview(db: Session = Depends(get_db), current: User = Depends(get_current_
         for k, v in sorted(cat_totals.items(), key=lambda kv: kv[1], reverse=True)
     ]
 
-    health = compute_health(current.monthly_income, expenses, goals)
-    insights = _build_insights(current, expenses, spending, cat_totals, savings_rate)
+    health = compute_health(current.monthly_income, expenses, goals, current.liabilities)
+    insights = _build_insights(current, recent, spending, cat_totals, savings_rate)
     heatmap = _build_heatmap(expenses)
 
     def money(v: float) -> str:
@@ -59,10 +54,10 @@ def overview(db: Session = Depends(get_db), current: User = Depends(get_current_
 
     kpis = [
         {"label": "Monthly income", "value": money(current.monthly_income), "delta": "profile", "dir": "up"},
-        {"label": "This month spend", "value": money(this_month_spend or avg_spend),
-         "delta": f"{'-' if (this_month_spend or avg_spend) <= avg_spend else '+'}vs avg", "dir": "up"},
-        {"label": "Monthly savings", "value": money(monthly_savings), "delta": f"{savings_rate:.0f}% rate", "dir": "up"},
-        {"label": "Savings rate", "value": f"{savings_rate:.0f}%", "delta": "of income", "dir": "up"},
+        {"label": "Last 30 days", "value": money(this_month_spend),
+         "delta": f"{'-' if (this_month_spend) <= avg_spend else '+'}vs avg", "dir": "up"},
+        {"label": "30-day savings", "value": money(monthly_savings), "delta": rate_label, "dir": "up"},
+        {"label": "Savings rate", "value": rate_label, "delta": "of income", "dir": "up"},
     ]
 
     return {
@@ -90,8 +85,8 @@ def _build_insights(user: User, expenses, spending: list[float], cat_totals, sav
         arrow = "dropped" if change < 0 else "rose"
         insights.append({"em": "📈", "text": f"Total spend <strong>{arrow} {abs(change):.0f}%</strong> vs the prior 30 days."})
 
-    insights.append({"em": "💰", "text": f"Your savings rate is <strong>{savings_rate:.0f}%</strong> "
-                                          f"({'above' if savings_rate >= 20 else 'below'} the 20% benchmark)."})
+    if savings_rate is not None:
+        insights.append({"em": "💰", "text": f"Your savings rate over the last 30 days is <strong>{savings_rate}%</strong>."})
 
     recurring = [e for e in expenses if e.category == "Entertainment"]
     if recurring:
@@ -113,5 +108,5 @@ def _build_heatmap(expenses) -> list[float]:
 
 @router.get("/anomalies")
 def anomalies(db: Session = Depends(get_db), current: User = Depends(get_current_user)):
-    expenses = db.query(Expense).filter(Expense.user_id == current.id).all()
+    expenses = recorded(db, current)
     return {"anomalies": anomaly_summary(expenses)}

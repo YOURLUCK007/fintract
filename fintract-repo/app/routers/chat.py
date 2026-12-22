@@ -1,10 +1,12 @@
 """AI chat assistant — intent matching grounded in the user's real financial data."""
 import re
+from datetime import date, timedelta
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from ..ml.aggregate import recorded
 from ..auth import get_current_user
 from ..database import get_db
 from ..ml.forecast import savings_forecast
@@ -26,6 +28,33 @@ def _category_totals(expenses: list[Expense]) -> dict[str, float]:
 
 def _answer(user: User, expenses: list[Expense], goals: list[Goal], q: str) -> str:
     s = q.lower()
+    today = date.today()
+    monday = today - timedelta(days=today.weekday())
+    periods = {
+        "last week": (monday - timedelta(days=7), monday - timedelta(days=1)),
+        "this week": (monday, today),
+        "last month": ((today.replace(day=1) - timedelta(days=1)).replace(day=1), today.replace(day=1) - timedelta(days=1)),
+        "this month": (today.replace(day=1), today),
+        "last 30 days": (today - timedelta(days=29), today),
+        "last 7 days": (today - timedelta(days=6), today),
+        "yesterday": (today - timedelta(days=1), today - timedelta(days=1)),
+        "today": (today, today),
+    }
+    if re.search(r"afford|can i.*buy|health|score|goal|forecast", s):
+        periods = {}
+    for period, (start, end) in periods.items():
+        if period not in s.replace("last week's", "last week").replace("previous week", "last week"):
+            continue
+        from ..models import CATEGORIES
+        category = next((c for c in CATEGORIES if re.search(r"\b"+c.lower()+r"\b", s)), None)
+        rows = [e for e in expenses if start <= e.spent_on <= end and (not category or e.category == category)]
+        label = f"{start:%d %b %Y} – {end:%d %b %Y}"
+        if not rows:
+            return f"No {category + ' ' if category else ''}expenses recorded for {label}."
+        totals = _category_totals(rows)
+        top = max(totals, key=totals.get)
+        return (f"{label} · {category or 'Total'} spending <strong>₹{sum(totals.values()):,.2f}</strong>. "
+                f"Largest category: {top} (₹{totals[top]:,.2f}).")
     totals = _category_totals(expenses)
     total = sum(totals.values()) or 1.0
     top = max(totals.items(), key=lambda kv: kv[1]) if totals else ("Others", 0)
@@ -66,7 +95,7 @@ def _answer(user: User, expenses: list[Expense], goals: list[Goal], q: str) -> s
                 f"Aggressive plan → <strong>₹{agg['yearly']:,.0f}</strong>.")
 
     if re.search(r"health|score", s):
-        h = compute_health(user.monthly_income, expenses, goals)
+        h = compute_health(user.monthly_income, expenses, goals, user.liabilities)
         return f"Your financial health score is <strong>{h['score']}/100</strong>. {h['tips'][0] if h['tips'] else ''}"
 
     if re.search(r"goal", s):
@@ -84,6 +113,6 @@ def _answer(user: User, expenses: list[Expense], goals: list[Goal], q: str) -> s
 
 @router.post("", response_model=ChatResponse)
 def chat(payload: ChatRequest, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
-    expenses = db.query(Expense).filter(Expense.user_id == current.id).all()
+    expenses = recorded(db, current)
     goals = db.query(Goal).filter(Goal.user_id == current.id).all()
     return ChatResponse(reply=_answer(current, expenses, goals, payload.message))

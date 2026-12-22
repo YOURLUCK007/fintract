@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from ..ml.aggregate import recorded
 from ..auth import get_current_user
 from ..database import get_db
 from ..ml.simulator import simulate_savings, what_if
@@ -17,7 +18,7 @@ def savings_sim(
     db: Session = Depends(get_db),
     current: User = Depends(get_current_user),
 ):
-    expenses = db.query(Expense).filter(Expense.user_id == current.id).all()
+    expenses = recorded(db, current)
     return simulate_savings(
         current.monthly_income, expenses, payload.adjustments, payload.extra_investment
     )
@@ -29,5 +30,5 @@ def whatif_sim(
     db: Session = Depends(get_db),
     current: User = Depends(get_current_user),
 ):
-    expenses = db.query(Expense).filter(Expense.user_id == current.id).all()
+    expenses = recorded(db, current)
     return what_if(current.monthly_income, expenses, payload.scenario, payload.params)

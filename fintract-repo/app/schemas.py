@@ -10,7 +10,7 @@ class UserCreate(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6, max_length=128)
     full_name: str = ""
-    monthly_income: float = 95000.0
+    monthly_income: float = Field(default=0, ge=0, allow_inf_nan=False)
     risk_tolerance: int = Field(default=3, ge=1, le=5)
 
 
@@ -32,7 +32,7 @@ class UserOut(BaseModel):
 
 class UserUpdate(BaseModel):
     full_name: str | None = None
-    monthly_income: float | None = None
+    monthly_income: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     risk_tolerance: int | None = Field(default=None, ge=1, le=5)
 
 
@@ -44,8 +44,8 @@ class Token(BaseModel):
 
 # ---------- expenses ----------
 class ExpenseCreate(BaseModel):
-    description: str
-    amount: float = Field(gt=0)
+    description: str = Field(min_length=1, max_length=400)
+    amount: float = Field(gt=0, allow_inf_nan=False, multiple_of=0.01)
     category: str | None = None  # None/"auto" -> ML categorizes
     spent_on: date | None = None
 

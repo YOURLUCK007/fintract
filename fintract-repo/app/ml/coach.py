@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..models import Asset, Expense, Goal, User
+from .aggregate import summary
 from .health_score import compute_health
 from .planner import emergency_plan
 
@@ -15,14 +16,14 @@ def build_coach(
     goals: list[Goal],
     assets: list[Asset],
 ) -> dict:
-    health = compute_health(user.monthly_income, expenses, goals)
+    health = compute_health(user.monthly_income, expenses, goals, user.liabilities)
     breakdown = {item["label"]: item["pct"] for item in health["breakdown"]}
     weakest = min(breakdown.items(), key=lambda item: item[1])[0]
     category_totals: dict[str, float] = {}
-    for expense in expenses:
+    recent, monthly_spend, _, _ = summary(user.monthly_income, expenses)
+    for expense in recent:
         category_totals[expense.category] = category_totals.get(expense.category, 0.0) + expense.amount
 
-    monthly_spend = sum(category_totals.values()) / max(len({e.spent_on.strftime("%Y-%m") for e in expenses}), 1)
     monthly_room = max(user.monthly_income - monthly_spend, 0.0)
     emergency = emergency_plan(user.monthly_income, expenses, goals, assets)
     emergency_goal = next((g for g in goals if "emergency" in g.name.lower()), None)
