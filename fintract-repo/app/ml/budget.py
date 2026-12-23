@@ -6,7 +6,7 @@ averages so the plan is realistic yet nudges toward healthy targets.
 """
 from __future__ import annotations
 
-from collections import defaultdict
+from ..money import paise
 
 from ..models import Expense
 
@@ -16,17 +16,14 @@ WANTS = {"Food", "Travel", "Shopping", "Entertainment"}
 
 
 def _monthly_by_category(expenses: list[Expense]) -> tuple[dict[str, float], int]:
-    totals: dict[str, float] = defaultdict(float)
-    for e in expenses:
-        totals[e.category] += e.amount
-    months = max(len({f"{e.spent_on.year}-{e.spent_on.month:02d}" for e in expenses}), 1)
-    return {k: v / months for k, v in totals.items()}, months
+    from .aggregate import category_totals
+    return category_totals(expenses), 1
 
 
 def generate_budget(monthly_income: float, expenses: list[Expense]) -> dict:
     """Return a recommended budget: per-category caps + needs/wants/savings split."""
     monthly, months = _monthly_by_category(expenses)
-    spend_total = sum(monthly.values())
+    spend_total = sum(paise(v) for v in monthly.values()) / 100
 
     # Target envelopes (50/30/20). Savings target is whatever is left after caps.
     needs_target = monthly_income * 0.50
@@ -52,9 +49,9 @@ def generate_budget(monthly_income: float, expenses: list[Expense]) -> dict:
         rec = _cap(cat, current)
         categories.append({
             "category": cat,
-            "current": round(current),
+            "current": round(current, 2),
             "recommended": rec,
-            "delta": round(rec - current),  # negative = suggested cut
+            "delta": round(rec - current, 2),  # negative = suggested cut
             "bucket": "needs" if cat in NEEDS else ("wants" if cat in WANTS else "savings"),
         })
 
@@ -63,10 +60,10 @@ def generate_budget(monthly_income: float, expenses: list[Expense]) -> dict:
 
     return {
         "months_analyzed": months,
-        "monthly_income": round(monthly_income),
-        "current_spend": round(spend_total),
+        "monthly_income": round(monthly_income, 2),
+        "current_spend": round(spend_total, 2),
         "recommended_spend": recommended_spend,
-        "current_savings": round(monthly_income - spend_total),
+        "current_savings": round(monthly_income - spend_total, 2),
         "projected_savings": projected_savings,
         "split": {
             "needs": {"target": round(needs_target), "current": round(needs_now)},

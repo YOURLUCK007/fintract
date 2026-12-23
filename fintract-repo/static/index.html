@@ -10,6 +10,7 @@
   <link rel="preload" href="fonts/instrument-serif-latin-400-italic.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="css/styles.css?v=3" />
   <link rel="icon" href="mark.svg" />
+<link rel="stylesheet" href="ledger.css">
 </head>
 <body>
   <!-- Public home -->
@@ -275,7 +276,7 @@
         <div class="summary-grid" id="kpiRow">
           <section class="studio-balance">
             <div>
-              <h3 id="balanceTitle">Income left</h3><button class="btn" id="editIncome" type="button">Edit income</button>
+              <h3 id="balanceTitle">Income left</h3><button class="btn" id="editIncome" type="button">Manage income</button>
               <div id="incomeLeft" class="big-number" aria-live="polite">–</div>
               <span class="savings-pill" id="savedPct"></span>
             </div>
@@ -404,6 +405,7 @@
             <p class="hint" id="nlpHint"></p>
             <div class="import-row">
               <label class="btn btn-outline" tabindex="0" role="button" for="csvInput"><svg class="glyph" aria-hidden="true"><use href="icons.svg#upload"></use></svg> Import CSV / Excel</label>
+              <button class="btn btn-outline" type="button" id="bankOpen">Bank statement</button>
               <input type="file" id="csvInput" accept=".csv,.xlsx,.xlsm" hidden />
               <button class="btn btn-outline" type="button" id="voiceBtn"><svg class="glyph" aria-hidden="true"><use href="icons.svg#mic"></use></svg> Voice entry</button>
               <label class="btn btn-outline" tabindex="0" role="button" for="receiptInput"><svg class="glyph" aria-hidden="true"><use href="icons.svg#scan-line"></use></svg> Scan receipt</label>
@@ -441,9 +443,10 @@
           <button class="chip active" data-plan="balanced">Balanced</button>
           <button class="chip" data-plan="aggressive">Aggressive</button>
         </div>
+        <p class="card" id="accuracy"></p>
         <div class="kpi-row" id="forecastKpis"></div>
         <div class="card">
-          <div class="card-head"><h3>Savings projection</h3><span class="muted">12-month forecast with confidence range</span></div>
+          <div class="card-head"><h3>Savings projection</h3><span class="muted">12-month illustration using recurring income</span></div>
           <canvas id="chartForecast" height="110"></canvas>
         </div>
         <div class="grid-2">
@@ -505,6 +508,11 @@
       <!-- BUDGET -->
       <section class="view" id="view-budget">
         <header class="chapter"><h2>Monthly <em>budget</em></h2><p>Compare your spending with the plan for each category.</p></header>
+        <section class="card ledger">
+          <h3>My spending limits</h3>
+          <p class="muted">Last 30 days. Only saved limits affect your health score. Blank removes a limit.</p>
+          <div id="limits"></div>
+        </section>
         <div id="budgetKpis" class="kpi-row"></div>
         <div class="grid-2">
           <div class="card">
@@ -519,7 +527,7 @@
         <div class="card">
           <div class="card-head"><h3>Category budgets</h3><span class="muted">adapts to your spending</span></div>
           <div class="table-wrap"><table class="tx-table">
-            <thead><tr><th>Category</th><th>Bucket</th><th class="r">Current/mo</th><th class="r">Recommended</th><th class="r">Change</th></tr></thead>
+            <thead><tr><th>Category</th><th>Bucket</th><th class="r">Last 30 days</th><th class="r">Recommended</th><th class="r">Change</th></tr></thead>
             <tbody id="budgetBody"></tbody>
           </table></div>
         </div>
@@ -746,12 +754,18 @@
   <!-- toast -->
   <div role="status" aria-live="polite" class="toast-wrap" id="toastWrap"></div>
 
+  <dialog id="ledgerDialog" class="ledger">
+    <button type="button" class="btn" id="ledgerClose">Close</button>
+    <div id="ledgerPanel"></div><p role="status" id="ledgerNote"></p>
+  </dialog>
   <script src="vendor/chart.umd.js"></script>
-  <script src="js/api.js?v=4"></script>
+  <script src="js/api.js?v=5"></script>
   <script src="vendor/three.min.js"></script>
   <script src="js/experience.js"></script>
   <script src="js/finance-scenes.js"></script>
   <script src="js/security.js?v=3"></script>
-  <script src="js/app.js?v=4"></script>
+  <script src="js/ledger.js?v=1"></script>
+  <script src="js/budget.js?v=1"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 """Goal endpoints with computed completion date & monthly contribution."""
 from datetime import date
 
+from ..money import paise
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -56,8 +57,8 @@ def record_savings(goal_id: int, payload: GoalContribution, db: Session = Depend
     goal = q.first()
     if goal is None:
         raise HTTPException(status_code=404, detail="Goal not found")
-    saved = round(goal.saved_amount * 100) + round(payload.amount * 100)
-    if saved > round(goal.target_amount * 100):
+    saved = paise(goal.saved_amount) + paise(payload.amount)
+    if saved > paise(goal.target_amount):
         raise HTTPException(status_code=422, detail="Enter an amount within the remaining target.")
     # Reject stale updates if a second tab has already recorded a contribution.
     updated = q.filter(Goal.saved_amount == goal.saved_amount).update(

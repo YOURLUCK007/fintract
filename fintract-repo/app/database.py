@@ -89,5 +89,32 @@ def init_db() -> None:
     from . import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    from sqlalchemy import inspect, Float, Numeric
+    with engine.begin() as conn:
+        if conn.dialect.name == "postgresql":
+            conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+            inspector = inspect(conn)
+            for table in Base.metadata.sorted_tables:
+                money = {c.name for c in table.columns if isinstance(c.type, Numeric)
+                         and not isinstance(c.type, Float)}
+                if not money:
+                    continue
+                # Only fixed metadata identifiers, never request parameters.
+                changes = [f'ALTER COLUMN "{c["name"]}" TYPE NUMERIC(18,2) USING round("{c["name"]}"::numeric,2)'
+                           for c in inspector.get_columns(table.name)
+                           if c["name"] in money and isinstance(c["type"], Float)]
+                if changes:
+                    columns = [c["name"] for c in inspector.get_columns(table.name)
+                               if c["name"] in money and isinstance(c["type"], Float)]
+                    conn.execute(text(f'LOCK TABLE "{table.name}" IN ACCESS EXCLUSIVE MODE'))
+                    fields = ", ".join(f'"{name}"' for name in columns)
+                    conn.execute(text(f'CREATE TABLE "_original_money_{table.name}" AS '
+                                      f'SELECT id, {fields} FROM "{table.name}"'))
+                    conn.execute(text(f'ALTER TABLE "_original_money_{table.name}" '
+                                      f'ADD FOREIGN KEY (id) REFERENCES "{table.name}"(id) ON DELETE CASCADE'))
+                    conn.execute(text(f'ALTER TABLE "{table.name}" ' + ", ".join(changes)))
+        for index in models.Expense.__table__.indexes:
+            if index.name.startswith("ix_expenses_owner"):
+                index.create(conn, checkfirst=True)
     _migrate_users_table()
     _trust_preexisting_users()

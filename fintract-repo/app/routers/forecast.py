@@ -2,10 +2,10 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from ..ml.aggregate import recorded
+from ..ml.aggregate import recorded, daily
 from ..auth import get_current_user
 from ..database import get_db
-from ..ml.forecast import cashflow_forecast, savings_forecast
+from ..ml.forecast import backtest, cashflow_forecast, savings_forecast
 from ..ml.recommender import recommendations
 from ..models import Expense, User
 
@@ -18,14 +18,13 @@ def savings(
     db: Session = Depends(get_db),
     current: User = Depends(get_current_user),
 ):
-    expenses = recorded(db, current)
-    return savings_forecast(current.monthly_income, expenses, plan)
+    expenses = daily(db, current, 540)
+    return {**savings_forecast(current.recurring_income, expenses, plan), "backtest": backtest(expenses)}
 
 
 @router.get("/cashflow")
 def cashflow(db: Session = Depends(get_db), current: User = Depends(get_current_user)):
-    expenses = recorded(db, current)
-    return cashflow_forecast(current.monthly_income, expenses)
+    return cashflow_forecast(current.recurring_income, daily(db, current))
 
 
 @router.get("/recommendations")

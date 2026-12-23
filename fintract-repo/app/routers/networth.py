@@ -2,7 +2,8 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from ..ml.aggregate import recorded
+from ..ml.aggregate import daily
+from ..money import paise
 from ..auth import get_current_user
 from ..database import get_db
 from ..models import Asset, Expense, Liability, User
@@ -14,16 +15,14 @@ router = APIRouter(prefix="/api/networth", tags=["networth"])
 def _summary(db: Session, current: User) -> dict:
     assets = db.query(Asset).filter(Asset.user_id == current.id).order_by(Asset.id).all()
     liabs = db.query(Liability).filter(Liability.user_id == current.id).order_by(Liability.id).all()
-    total_assets = sum(a.value for a in assets)
-    total_liab = sum(l.balance for l in liabs)
-    net_worth = total_assets - total_liab
-
-    # Estimate monthly net savings to project net-worth growth.
-    expenses = recorded(db, current)
-    months = max(len({f"{e.spent_on.year}-{e.spent_on.month:02d}" for e in expenses}), 1)
-    monthly_spend = sum(e.amount for e in expenses) / months
-    monthly_debt_pay = sum(l.monthly_payment for l in liabs)
-    monthly_net_add = max(current.monthly_income - monthly_spend, 0)
+    asset_cents = sum(paise(a.value) for a in assets)
+    liability_cents = sum(paise(l.balance) for l in liabs)
+    total_assets = asset_cents / 100
+    total_liab = liability_cents / 100
+    net_worth = (asset_cents - liability_cents) / 100
+    spending = sum(paise(e.amount) for e in daily(db, current, 30))
+    monthly_debt_pay = sum(paise(l.monthly_payment) for l in liabs) / 100
+    monthly_net_add = max(paise(current.recurring_income) - spending, 0) / 100
 
     # 5-year projection: assets grow ~8%/yr + contributions; liabilities amortize.
     projection = []
@@ -34,9 +33,9 @@ def _summary(db: Session, current: User) -> dict:
         projection.append({"year": yr, "net_worth": round(a_bal - l_bal)})
 
     return {
-        "total_assets": round(total_assets),
-        "total_liabilities": round(total_liab),
-        "net_worth": round(net_worth),
+        "total_assets": total_assets,
+        "total_liabilities": total_liab,
+        "net_worth": net_worth,
         "assets": [AssetOut.model_validate(a).model_dump() for a in assets],
         "liabilities": [LiabilityOut.model_validate(l).model_dump() for l in liabs],
         "projection": projection,

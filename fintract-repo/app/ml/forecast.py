@@ -35,17 +35,39 @@ def _trend_forecast(values: list[float], periods: int) -> list[float]:
     return [max(float(p), 0.0) for p in preds]
 
 
+def series(expenses, months=6):
+    values = monthly_spend_values(expenses, months)
+    # Trim unknown history only, keeping zero-spend gaps after activity starts.
+    while len(values) > 1 and values[0] == 0:
+        values.pop(0)
+    return values
+
+
+def backtest(expenses):
+    """Walk forward with the same trailing six windows used in live cashflow."""
+    values = series(expenses, 18)
+    errors = []
+    for i in range(3, len(values)):
+        train = values[max(0, i-6):i]
+        while len(train) > 1 and not train[0]:
+            train.pop(0)
+        errors.append(_trend_forecast(train, 1)[0] - values[i])
+    return {"windows": len(errors),
+            "mae": round(float(np.mean(np.abs(errors))), 2) if errors else None,
+            "rmse": round(float(np.sqrt(np.mean(np.square(errors)))), 2) if errors else None}
+
+
 def savings_forecast(monthly_income: float, expenses: list[Expense], plan: str = "balanced") -> dict:
     """Project weekly/monthly/yearly savings and a 12-month cumulative curve."""
     # No fabricated spend for brand-new users: an empty history means zero outflow.
-    spend_values = [v for v in monthly_spend_values(expenses) if v > 0] or [0.0]
+    spend_values = series(expenses)
 
     predicted_spend = _trend_forecast(spend_values, 12)
     factor = PLAN_FACTORS.get(plan, 1.0)
 
     monthly_savings = []
     for ps in predicted_spend:
-        base_saving = max(monthly_income - ps, 0.0)
+        base_saving = monthly_income - ps
         # Plan factor models how aggressively the user trims discretionary spend.
         adjusted = base_saving + (ps * 0.12 * (factor - 0.75))
         monthly_savings.append(max(adjusted, 0.0))
@@ -70,7 +92,7 @@ def savings_forecast(monthly_income: float, expenses: list[Expense], plan: str =
 
 
 def cashflow_forecast(monthly_income: float, expenses: list[Expense], periods: int = 6) -> dict:
-    spend_values = [v for v in monthly_spend_values(expenses) if v > 0] or [0.0]
+    spend_values = series(expenses)
     outflow = _trend_forecast(spend_values, periods)
     inflow = [round(monthly_income, 2)] * periods
     today = date.today()

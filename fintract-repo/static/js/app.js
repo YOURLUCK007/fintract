@@ -506,15 +506,8 @@
 
   let transactions = [];
   let editId = null, requestNumber = 0, searchTimer;
-  $("#editIncome").onclick = async () => {
-    const input = prompt("Monthly income in INR", state.overview.income.at(-1));
-    if (input === null) return;
-    if (!/^\d+(\.\d{1,2})?$/.test(input.trim()) || !Number.isFinite(+input)) return toast("Enter a non-negative income");
-    try {
-      await API.updateMe({monthly_income: Number(input)});
-      await loadOverview();
-    } catch (err) { toast(escapeHTML(err.message)); }
-  };
+  Ledger.setup({inr, escapeHTML, toast, loadOverview, loadBudget,
+    refresh: () => Promise.all([renderTx(), renderAnomalies(), loadOverview(), syncBadges()])});
   $("#searchTx").addEventListener("input", () => {
     requestNumber++;
     $("#moreTx").hidden = true;
@@ -717,6 +710,7 @@
 
   async function drawForecast() {
     const p = await API.savings(state.plan);
+    Ledger.accuracy(p.backtest);
     $("#forecastKpis").innerHTML = [
       { label: "Weekly savings", value: inr(p.weekly), note: "projected" },
       { label: "Monthly savings", value: inr(p.monthly), note: "projected" },
@@ -897,46 +891,8 @@
   }
 
   /* ===================== BUDGET ===================== */
-  async function loadBudget() {
-    const b = await API.budget();
-    $("#budgetKpis").innerHTML = [
-      { label: "Monthly income", value: inr(b.monthly_income), note: "profile" },
-      { label: "Current spend", value: inr(b.current_spend), note: `${b.months_analyzed} mo avg` },
-      { label: "Recommended spend", value: inr(b.recommended_spend), note: "AI plan" },
-      { label: "Projected savings", value: inr(b.projected_savings), note: "if followed" },
-    ].map((k) => `<div class="kpi"><div class="k-label">${k.label}</div><div class="k-val">${k.value}</div><div class="k-delta up">${k.note}</div></div>`).join("");
-
-    $("#budgetBody").innerHTML = b.categories.map((c) => {
-      const cls = c.delta < 0 ? "down" : (c.delta > 0 ? "up" : "");
-      const sign = c.delta > 0 ? "+" : "";
-      return `<tr><td>${c.category}</td><td><span class="cat-tag">${c.bucket}</span></td><td class="r">${inr(c.current)}</td><td class="r">${inr(c.recommended)}</td><td class="r"><span class="k-delta ${cls}">${sign}${inr(c.delta)}</span></td></tr>`;
-    }).join("");
-
-    destroy("budgetSplit");
-    charts.budgetSplit = new Chart($("#chartBudgetSplit"), {
-      type: "bar",
-      data: {
-        labels: ["Needs", "Wants", "Savings"],
-        datasets: [
-          { label: "Target", data: [b.split.needs.target, b.split.wants.target, b.split.savings.target], backgroundColor: "#85766a", borderRadius: 5 },
-          { label: "Current", data: [b.split.needs.current, b.split.wants.current, b.split.savings.projected], backgroundColor: cssVar("--primary"), borderRadius: 5 },
-        ],
-      },
-      options: baseLineOpts(),
-    });
-
-    destroy("budgetBars");
-    charts.budgetBars = new Chart($("#chartBudgetBars"), {
-      type: "bar",
-      data: {
-        labels: b.categories.map((c) => c.category),
-        datasets: [
-          { label: "Current", data: b.categories.map((c) => c.current), backgroundColor: cssVar("--danger"), borderRadius: 4 },
-          { label: "Recommended", data: b.categories.map((c) => c.recommended), backgroundColor: cssVar("--accent"), borderRadius: 4 },
-        ],
-      },
-      options: baseLineOpts(),
-    });
+  function loadBudget() {
+    return drawBudget({$, charts, inr, destroy, baseLineOpts, cssVar});
   }
 
   /* ===================== SIMULATOR ===================== */
@@ -1283,12 +1239,13 @@
     const el = document.createElement("div"); el.className = "msg " + who; el.innerHTML = html;
     $("#chatLog").appendChild(el); $("#chatLog").scrollTop = $("#chatLog").scrollHeight; return el;
   }
+  let chatContext = null;
   async function sendChat() {
     const t = $("#chatText").value.trim(); if (!t) return;
     pushMsg("user", t.replace(/</g, "&lt;")); $("#chatText").value = "";
     const typing = pushMsg("bot", `<span class="typing"><span></span><span></span><span></span></span>`);
-    try { const r = await API.chat(t); typing.innerHTML = r.reply; }
-    catch (err) { typing.innerHTML = `${err.message}`; }
+    try { const r = await API.chat(t, chatContext); chatContext = r.context; typing.innerHTML = r.reply; }
+    catch (err) { typing.textContent = err.message; }
     $("#chatLog").scrollTop = $("#chatLog").scrollHeight;
   }
   $("#logoutBtn").onclick = async () => {

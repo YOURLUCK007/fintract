@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from ..ml.aggregate import recorded
+from ..ml.aggregate import recorded, daily, category_totals
 from ..auth import get_current_user
 from ..database import get_db
 from ..ml.aggregate import summary, rolling_windows
@@ -24,28 +24,30 @@ CATEGORY_COLORS = {
 
 @router.get("/overview")
 def overview(db: Session = Depends(get_db), current: User = Depends(get_current_user)):
-    expenses = recorded(db, current)
+    expenses = daily(db, current)
     goals = db.query(Goal).filter(Goal.user_id == current.id).all()
 
     # Rolling 30-day windows (stable regardless of the current calendar day).
     windows = rolling_windows(expenses, months=6)
     month_labels = [label for label, _ in windows]
     spending = [total for _, total in windows]
-    income = [round(current.monthly_income, 2)] * len(windows)
+    income = [current.recurring_income] * len(windows)
+    for entry in current.income_entries:
+        age = (date.today() - entry.received).days
+        if not entry.recurring and 0 <= age < 180:
+            income[-1-age//30] = round(income[-1-age//30] + entry.cents/100, 2)
 
     recent, this_month_spend, monthly_savings, savings_rate = summary(current.monthly_income, expenses)
     avg_spend = sum(spending) / len(spending)
     rate_label = f"{savings_rate}%" if savings_rate is not None else "N/A"
-    cat_totals: dict[str, float] = defaultdict(float)
-    for e in recent:
-        cat_totals[e.category] += e.amount
+    cat_totals = category_totals(recent)
 
     categories = [
         {"name": k, "value": round(v, 2), "color": CATEGORY_COLORS.get(k, "#9aa6bd")}
         for k, v in sorted(cat_totals.items(), key=lambda kv: kv[1], reverse=True)
     ]
 
-    health = compute_health(current.monthly_income, expenses, goals, current.liabilities)
+    health = compute_health(current.monthly_income, expenses, goals, current.liabilities, current.limits)
     insights = _build_insights(current, recent, spending, cat_totals, savings_rate)
     heatmap = _build_heatmap(expenses)
 
@@ -62,6 +64,9 @@ def overview(db: Session = Depends(get_db), current: User = Depends(get_current_
 
     return {
         "kpis": kpis,
+        "base_income": current.base_income,
+        "sources": [{"id": e.id, "source": e.source, "amount": e.cents/100,
+                     "recurring": e.recurring, "received": e.received} for e in current.income_entries],
         "months": month_labels,
         "income": income,
         "spending": spending,

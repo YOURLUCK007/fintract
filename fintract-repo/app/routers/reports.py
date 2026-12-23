@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from ..ml.aggregate import recorded, summary
+from ..ml.aggregate import recorded, summary, category_totals
 from ..auth import get_current_user
 from ..database import get_db
 from ..ml.health_score import compute_health
@@ -23,14 +23,9 @@ def _build_report(db: Session, current: User) -> dict:
     goals = db.query(Goal).filter(Goal.user_id == current.id).all()
 
     recent, monthly_spend, monthly_savings, rate = summary(current.monthly_income, expenses)
-    totals: dict[str, float] = defaultdict(float)
-    lifetime = defaultdict(float)
-    for e in expenses:
-        lifetime[e.category] += e.amount
-    for e in recent:
-        totals[e.category] += e.amount
-
-    health = compute_health(current.monthly_income, expenses, goals, current.liabilities)
+    totals = category_totals(recent)
+    lifetime = category_totals(expenses)
+    health = compute_health(current.monthly_income, expenses, goals, current.liabilities, current.limits)
     subs = sub_summary(expenses)
     recs = recommendations(expenses)
 

@@ -16,7 +16,7 @@ def build_coach(
     goals: list[Goal],
     assets: list[Asset],
 ) -> dict:
-    health = compute_health(user.monthly_income, expenses, goals, user.liabilities)
+    health = compute_health(user.monthly_income, expenses, goals, user.liabilities, user.limits)
     breakdown = {item["label"]: item["pct"] for item in health["breakdown"]}
     weakest = min(breakdown.items(), key=lambda item: item[1])[0]
     category_totals: dict[str, float] = {}
@@ -24,7 +24,7 @@ def build_coach(
     for expense in recent:
         category_totals[expense.category] = category_totals.get(expense.category, 0.0) + expense.amount
 
-    monthly_room = max(user.monthly_income - monthly_spend, 0.0)
+    monthly_room = max(user.recurring_income - monthly_spend, 0.0)
     emergency = emergency_plan(user.monthly_income, expenses, goals, assets)
     emergency_goal = next((g for g in goals if "emergency" in g.name.lower()), None)
     top_discretionary = max(

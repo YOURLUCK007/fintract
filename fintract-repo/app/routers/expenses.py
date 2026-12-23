@@ -1,6 +1,9 @@
 """Expense endpoints: list, create (with ML categorization), delete, CSV/Excel import."""
 import csv
 import io
+import re
+from decimal import Decimal, InvalidOperation
+from ..money import paise
 from datetime import date, datetime
 
 from openpyxl import load_workbook
@@ -149,20 +152,9 @@ def import_file(
     db: Session = Depends(get_db),
     current: User = Depends(get_current_user),
 ):
-    """Import expenses from CSV or Excel with columns: date, description, amount[, category]."""
-    raw = file.file.read()
-    if (file.filename or "").lower().endswith((".xlsx", ".xlsm")):
-        try:
-            raw_rows = _rows_from_xlsx(raw)
-        except Exception:
-            raise HTTPException(status_code=400, detail="Could not read Excel file")
-    else:
-        try:
-            content = raw.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            raise HTTPException(status_code=400, detail="File must be UTF-8 encoded CSV or an .xlsx file")
-        raw_rows = list(csv.DictReader(io.StringIO(content)))
-
+    raw_rows = _read_file(file)
+    if raw_rows and any(_column(k) in {"debit", "credit", "direction"} for k in raw_rows[0]):
+        raise HTTPException(422, "Use the bank statement preview for debit and credit files")
     created: list[Expense] = []
     for line, raw_row in enumerate(raw_rows, 2):
         prefix = f"Row {line}: "
@@ -196,3 +188,126 @@ def import_file(
     db.flush()
     _refresh_flags(db, current.id)
     return created
+
+
+def _read_file(file):
+    raw = file.file.read(5_000_001)
+    if len(raw) > 5_000_000:
+        raise HTTPException(413, "Maximum statement size is 5 MB")
+    if (file.filename or "").lower().endswith((".xlsx", ".xlsm")):
+        try:
+            raw_rows = _rows_from_xlsx(raw)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Could not read Excel file")
+    else:
+        try:
+            content = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise HTTPException(status_code=400, detail="File must be UTF-8 encoded CSV or an .xlsx file")
+        raw_rows = list(csv.DictReader(io.StringIO(content)))
+
+    if len(raw_rows) > 5000:
+        raise HTTPException(422, "Split the file into at most 5000 rows")
+    return raw_rows
+
+
+def _column(name):
+    key = re.sub("[^a-z]", "", (name or "").lower()).replace("inr", "")
+    groups = {
+        "date": ("date", "txndate", "transactiondate", "valuedate", "postingdate"),
+        "description": ("description", "narration", "transactiondetails", "particulars", "details", "remarks"),
+        "debit": ("debit", "debitamount", "withdrawal", "withdrawalamt", "withdrawalamount", "dr"),
+        "credit": ("credit", "creditamount", "deposit", "depositamt", "depositamount", "cr"),
+        "direction": ("type", "transactiontype", "drcr", "crdr", "debitcredit"),
+        "amount": ("amount", "transactionamount", "txnamount"),
+    }
+    return next((k for k, names in groups.items() if key in names), key)
+
+
+def _number(value):
+    if value in ("", "-"):
+        return Decimal(0)
+    clean = value.replace("₹", "").strip()
+    if not re.fullmatch(r"-?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{2})*,[0-9]{3}|[0-9]{1,3}(?:,[0-9]{3})+)(?:[.][0-9]{1,2})?", clean):
+        raise ValueError
+    n = Decimal(clean.replace(",", ""))
+    if abs(n) > 10**12:
+        raise ValueError
+    return n
+
+
+def _bank_row(row):
+    if None in row:
+        raise ValueError
+    fields = {_column(k): (v or "").strip() for k,v in row.items()}
+    description = " ".join(fields["description"].split())
+    if not description or len(description) > 400:
+        raise ValueError
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d %H:%M:%S", "%d %b %Y"):
+        try:
+            day = datetime.strptime(fields["date"], fmt).date()
+            break
+        except ValueError:
+            continue
+    else:
+        raise ValueError
+    if day > date.today():
+        raise ValueError
+    if "debit" in fields or "credit" in fields:
+        debit, credit = (_number(fields.get(k,"")) for k in ("debit","credit"))
+        if min(debit,credit) < 0 or bool(debit) == bool(credit):
+            raise ValueError
+        amount = debit - credit
+    else:
+        value = _number(fields["amount"])
+        direction = fields.get("direction", "").lower()
+        if direction in ("cr", "credit", "deposit"):
+            amount = -abs(value)
+        elif direction in ("dr", "debit", "withdrawal"):
+            amount = abs(value)
+        elif not direction:
+            amount = -value
+        else:
+            raise ValueError
+    if not amount:
+        raise ValueError
+    return day, description, amount
+
+
+@router.post("/statement")
+def statement(file: UploadFile = File(...), confirm: bool = False,
+              db: Session = Depends(get_db), current: User = Depends(get_current_user)):
+    parsed = []
+    for line, row in enumerate(_read_file(file), 2):
+        if not any(row.values()):
+            continue
+        try:
+            parsed.append(_bank_row(row))
+        except (KeyError, InvalidOperation, ValueError):
+            raise HTTPException(422, f"Row {line}: check date, description and debit/credit amounts")
+    if not parsed:
+        raise HTTPException(422, "No statement rows")
+    if confirm:
+        db.query(User.id).filter_by(id=current.id).with_for_update().first()
+    dates = [r[0] for r in parsed]
+    existing = db.query(Expense.spent_on, Expense.description, Expense.amount).filter(
+        Expense.user_id == current.id, Expense.spent_on.between(min(dates),max(dates)))
+    def key(day, text, value):
+        return day, " ".join(text.casefold().split()), paise(value)
+    seen = {key(*row) for row in existing}
+    result, pending = [], []
+    for day, text, value in parsed:
+        fingerprint = key(day, text, value)
+        state = "credit" if value < 0 else "match" if fingerprint in seen else "new"
+        category = None
+        if state == "new":
+            category, _ = categorize(text)
+            pending.append(Expense(user_id=current.id, description=text, amount=float(value),
+                                   spent_on=day, category=category))
+            seen.add(fingerprint)
+        result.append(dict(date=day, description=text, amount=float(abs(value)), status=state, category=category))
+    if confirm and pending:
+        db.add_all(pending)
+        db.flush()
+        _refresh_flags(db, current.id)
+    return {"rows": result, "added": len(pending) if confirm else 0}

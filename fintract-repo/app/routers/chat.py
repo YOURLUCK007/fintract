@@ -1,5 +1,9 @@
 """AI chat assistant — intent matching grounded in the user's real financial data."""
 import re
+from html import escape
+from ..ml.dialogue import interpret
+from ..ml.aggregate import daily, category_totals
+from ..money import total as money_total
 from datetime import date, timedelta
 from collections import defaultdict
 
@@ -17,13 +21,6 @@ from ..models import Expense, Goal, User
 from ..schemas import ChatRequest, ChatResponse
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
-
-
-def _category_totals(expenses: list[Expense]) -> dict[str, float]:
-    agg: dict[str, float] = defaultdict(float)
-    for e in expenses:
-        agg[e.category] += e.amount
-    return agg
 
 
 def _answer(user: User, expenses: list[Expense], goals: list[Goal], q: str) -> str:
@@ -51,11 +48,11 @@ def _answer(user: User, expenses: list[Expense], goals: list[Goal], q: str) -> s
         label = f"{start:%d %b %Y} – {end:%d %b %Y}"
         if not rows:
             return f"No {category + ' ' if category else ''}expenses recorded for {label}."
-        totals = _category_totals(rows)
+        totals = category_totals(rows)
         top = max(totals, key=totals.get)
-        return (f"{label} · {category or 'Total'} spending <strong>₹{sum(totals.values()):,.2f}</strong>. "
+        return (f"{label} · {category or 'Total'} spending <strong>₹{money_total(rows):,.2f}</strong>. "
                 f"Largest category: {top} (₹{totals[top]:,.2f}).")
-    totals = _category_totals(expenses)
+    totals = category_totals(expenses)
     total = sum(totals.values()) or 1.0
     top = max(totals.items(), key=lambda kv: kv[1]) if totals else ("Others", 0)
 
@@ -75,8 +72,10 @@ def _answer(user: User, expenses: list[Expense], goals: list[Goal], q: str) -> s
 
     if re.search(r"afford|can i.*buy", s) and amt_match:
         target = float(amt_match.group(1).replace(",", ""))
-        fc = savings_forecast(user.monthly_income, expenses, "balanced")
-        monthly = fc["monthly"] or 1
+        fc = savings_forecast(user.recurring_income, expenses, "balanced")
+        monthly = fc["monthly"]
+        if not monthly:
+            return "There is no projected monthly surplus to fund this purchase."
         months = target / monthly
         verdict = "✅ Affordable" if months <= 3 else "⚠️ Stretch — plan ahead"
         return (f"A ₹{target:,.0f} purchase ≈ {months:.1f} months of your current savings "
@@ -89,13 +88,13 @@ def _answer(user: User, expenses: list[Expense], goals: list[Goal], q: str) -> s
                 f"<em>Educational only, not guaranteed advice.</em>")
 
     if re.search(r"year|forecast|how much.*save", s):
-        fc = savings_forecast(user.monthly_income, expenses, "balanced")
-        agg = savings_forecast(user.monthly_income, expenses, "aggressive")
+        fc = savings_forecast(user.recurring_income, expenses, "balanced")
+        agg = savings_forecast(user.recurring_income, expenses, "aggressive")
         return (f"Balanced plan → about <strong>₹{fc['yearly']:,.0f}</strong> in 12 months. "
                 f"Aggressive plan → <strong>₹{agg['yearly']:,.0f}</strong>.")
 
     if re.search(r"health|score", s):
-        h = compute_health(user.monthly_income, expenses, goals, user.liabilities)
+        h = compute_health(user.monthly_income, expenses, goals, user.liabilities, user.limits)
         return f"Your financial health score is <strong>{h['score']}/100</strong>. {h['tips'][0] if h['tips'] else ''}"
 
     if re.search(r"goal", s):
@@ -103,9 +102,9 @@ def _answer(user: User, expenses: list[Expense], goals: list[Goal], q: str) -> s
             return "You have no goals yet — add one and I'll compute its completion date."
         g = goals[0]
         pct = g.saved_amount / g.target_amount * 100 if g.target_amount else 0
-        return f"Your goal '<strong>{g.name}</strong>' is {pct:.0f}% funded (₹{g.saved_amount:,.0f}/₹{g.target_amount:,.0f})."
+        return f"Your goal '<strong>{escape(g.name)}</strong>' is {pct:.0f}% funded (₹{g.saved_amount:,.0f}/₹{g.target_amount:,.0f})."
 
-    fc = savings_forecast(user.monthly_income, expenses, "balanced")
+    fc = savings_forecast(user.recurring_income, expenses, "balanced")
     return (f"Here's a snapshot: monthly savings ≈ <strong>₹{fc['monthly']:,.0f}</strong>, "
             f"top category <strong>{top[0]}</strong>. Ask me about saving, affording a purchase, "
             f"or an investment plan.")
@@ -113,6 +112,9 @@ def _answer(user: User, expenses: list[Expense], goals: list[Goal], q: str) -> s
 
 @router.post("", response_model=ChatResponse)
 def chat(payload: ChatRequest, db: Session = Depends(get_db), current: User = Depends(get_current_user)):
-    expenses = recorded(db, current)
+    question, context = interpret(payload.message, payload.context)
+    if question == "clarify-period":
+        return ChatResponse(reply="Try this week, last week, this month, last month or the last 30 days.")
+    expenses = daily(db, current) if context else recorded(db, current)
     goals = db.query(Goal).filter(Goal.user_id == current.id).all()
-    return ChatResponse(reply=_answer(current, expenses, goals, payload.message))
+    return ChatResponse(reply=_answer(current, expenses, goals, question), context=context)
